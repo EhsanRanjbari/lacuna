@@ -82,6 +82,20 @@ fn delete_note(app: AppHandle, store: State<Store>, id: u64) -> Result<(), Strin
 }
 
 #[tauri::command]
+fn update_note(
+    app: AppHandle,
+    store: State<Store>,
+    id: u64,
+    text: String,
+) -> Result<(), String> {
+    store.update(&app, |data| {
+        if let Some(note) = data.notes.iter_mut().find(|note| note.id == id) {
+            note.text = text;
+        }
+    })
+}
+
+#[tauri::command]
 fn set_color(app: AppHandle, store: State<Store>, color: String) -> Result<(), String> {
     store.update(&app, |data| data.color = color)
 }
@@ -229,6 +243,7 @@ fn main() {
             get_data,
             add_note,
             delete_note,
+            update_note,
             set_color,
             hide_panel
         ])

@@ -133,7 +133,7 @@ textarea:focus {
 .note {
   position: relative;
   margin-bottom: 8px;
-  padding: 9px 28px 8px 12px;
+  padding: 9px 50px 8px 12px;
   border: 1px solid var(--edge);
   border-radius: 10px;
   background:
@@ -154,10 +154,12 @@ textarea:focus {
   font-size: 11px;
 }
 
-.note button {
+.note .icon {
   position: absolute;
   top: 6px;
   right: 6px;
+  display: grid;
+  place-items: center;
   width: 20px;
   height: 20px;
   padding: 0;
@@ -172,13 +174,57 @@ textarea:focus {
   transition: opacity 0.12s;
 }
 
-.note:hover button,
-.note button:focus {
+.note .edit-button {
+  right: 28px;
+  opacity: 0.5;
+}
+
+.note:hover .icon,
+.note .icon:focus-visible {
   opacity: 1;
 }
 
-.note button:hover {
+.note .icon:hover {
   color: var(--text);
+}
+
+.note.editing {
+  padding-right: 12px;
+}
+
+.note .edit {
+  /* The height follows the text, also when a long line wraps. */
+  field-sizing: content;
+  min-height: 2lh;
+  max-height: 12lh;
+}
+
+.note .edit.invalid {
+  border-color: #e5484d;
+}
+
+.note .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.note .actions button {
+  padding: 3px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.note .actions .primary {
+  background: color-mix(in srgb, var(--c) 70%, transparent);
+  color: #fff;
+  font-weight: 600;
 }
 
 #empty {
