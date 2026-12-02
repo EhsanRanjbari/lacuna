@@ -77,9 +77,12 @@ form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const value = text.value.trim();
   if (!value) return;
+  const next = nextColor(color);
   await invoke("add_note", { text: value, color });
   text.value = "";
   text.focus();
+  // The note is saved. A failure here loses only the color change.
+  await invoke("set_color", { color: next }).catch(() => {});
 });
 
 text.addEventListener("keydown", (event) => {
