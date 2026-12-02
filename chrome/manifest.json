@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Lacuna",
+  "version": "0.3.0",
+  "description": "Quick notes, one click away.",
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["<all_urls>"],
+  "action": {
+    "default_title": "Lacuna",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["colors.js", "content.js"]
+    }
+  ],
+  "commands": {
+    "open-note": {
+      "suggested_key": { "default": "Alt+N" },
+      "description": "Open a floating note at the pointer"
+    }
+  }
+}

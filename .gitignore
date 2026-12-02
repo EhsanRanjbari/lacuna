@@ -1,0 +1,8 @@
+# Rust and Tauri build output
+target/
+desktop/src-tauri/gen/
+
+# Windows and macOS file metadata
+*:Zone.Identifier
+Thumbs.db
+.DS_Store

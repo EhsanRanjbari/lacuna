@@ -1,0 +1,78 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--accent, #8b7cf6);
+  color: #17171a;
+  font: 13px/1.45 system-ui, "Segoe UI", sans-serif;
+  transition: background 0.15s;
+}
+
+textarea {
+  flex: 1;
+  display: block;
+  width: 100%;
+  padding: 9px;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.4);
+  color: inherit;
+  font: inherit;
+  resize: none;
+  outline: none;
+}
+
+textarea::placeholder {
+  color: rgba(23, 23, 26, 0.55);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 9px;
+}
+
+#colors {
+  display: flex;
+  gap: 8px;
+}
+
+.dot {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--c);
+  cursor: pointer;
+}
+
+.dot[aria-checked="true"] {
+  box-shadow: 0 0 0 2px #17171a;
+}
+
+#save {
+  padding: 5px 13px;
+  border: 0;
+  border-radius: 8px;
+  background: #17171a;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}

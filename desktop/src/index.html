@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lacuna</title>
+    <link rel="stylesheet" href="index.css" />
+  </head>
+  <body>
+    <header>
+      <h1>lacuna</h1>
+      <span id="count"></span>
+    </header>
+
+    <form id="form">
+      <textarea id="text" rows="3" placeholder="Write a note…" autofocus></textarea>
+      <div class="bar">
+        <div id="colors" role="radiogroup" aria-label="Note color"></div>
+        <button type="submit" id="save" title="Ctrl+Enter">Save</button>
+      </div>
+    </form>
+
+    <ul id="notes"></ul>
+    <p id="empty">No notes yet.</p>
+
+    <script src="colors.js"></script>
+    <script src="index.js"></script>
+  </body>
+</html>
