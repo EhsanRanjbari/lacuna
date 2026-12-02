@@ -1,3 +1,23 @@
+/* The window has the native Acrylic blur behind it. The page adds the tint and the glass edges. */
+:root {
+  --surface: rgba(255, 255, 255, 0.35);
+  --edge: rgba(255, 255, 255, 0.65);
+  --sheen: rgba(255, 255, 255, 0.35);
+  --text: #17171a;
+  --placeholder: rgba(23, 23, 26, 0.55);
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: rgba(255, 255, 255, 0.1);
+    --edge: rgba(255, 255, 255, 0.2);
+    --sheen: rgba(255, 255, 255, 0.14);
+    --text: #f2f2f5;
+    --placeholder: rgba(242, 242, 245, 0.55);
+  }
+}
+
 * {
   box-sizing: border-box;
 }
@@ -15,9 +35,13 @@ body {
   flex-direction: column;
   height: 100%;
   padding: 10px;
-  border-radius: 14px;
-  background: var(--accent, #8b7cf6);
-  color: #17171a;
+  /* Windows 11 rounds the window itself. This radius follows that corner. */
+  border-radius: 8px;
+  background:
+    linear-gradient(160deg, var(--sheen), transparent 50%),
+    color-mix(in srgb, var(--accent, #8b7cf6) 38%, transparent);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  color: var(--text);
   font: 13px/1.45 system-ui, "Segoe UI", sans-serif;
   transition: background 0.15s;
 }
@@ -27,9 +51,9 @@ textarea {
   display: block;
   width: 100%;
   padding: 9px;
-  border: 0;
+  border: 1px solid var(--edge);
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.4);
+  background: var(--surface);
   color: inherit;
   font: inherit;
   resize: none;
@@ -37,7 +61,7 @@ textarea {
 }
 
 textarea::placeholder {
-  color: rgba(23, 23, 26, 0.55);
+  color: var(--placeholder);
 }
 
 .bar {
@@ -63,15 +87,15 @@ textarea::placeholder {
 }
 
 .dot[aria-checked="true"] {
-  box-shadow: 0 0 0 2px #17171a;
+  box-shadow: 0 0 0 2px var(--text);
 }
 
 #save {
   padding: 5px 13px;
-  border: 0;
+  border: 1px solid var(--edge);
   border-radius: 8px;
-  background: #17171a;
-  color: #fff;
+  background: var(--surface);
+  color: inherit;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
