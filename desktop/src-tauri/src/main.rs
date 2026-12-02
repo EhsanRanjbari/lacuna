@@ -42,9 +42,12 @@ struct Store {
 impl Store {
     fn update(&self, app: &AppHandle, change: impl FnOnce(&mut Data)) -> Result<(), String> {
         let mut data = self.data.lock().unwrap();
-        change(&mut data);
-        let json = serde_json::to_string_pretty(&*data).map_err(|e| e.to_string())?;
+        // Change a copy, and keep it only after the file write is successful.
+        let mut next = data.clone();
+        change(&mut next);
+        let json = serde_json::to_string_pretty(&next).map_err(|e| e.to_string())?;
         fs::write(&self.path, json).map_err(|e| e.to_string())?;
+        *data = next;
         let _ = app.emit("data-changed", ());
         Ok(())
     }
@@ -79,6 +82,23 @@ fn add_note(
 #[tauri::command]
 fn delete_note(app: AppHandle, store: State<Store>, id: u64) -> Result<(), String> {
     store.update(&app, |data| data.notes.retain(|note| note.id != id))
+}
+
+#[tauri::command]
+fn update_note(
+    app: AppHandle,
+    store: State<Store>,
+    id: u64,
+    text: String,
+) -> Result<(), String> {
+    if !store.data.lock().unwrap().notes.iter().any(|note| note.id == id) {
+        return Err("note not found".into());
+    }
+    store.update(&app, |data| {
+        if let Some(note) = data.notes.iter_mut().find(|note| note.id == id) {
+            note.text = text;
+        }
+    })
 }
 
 #[tauri::command]
@@ -229,6 +249,7 @@ fn main() {
             get_data,
             add_note,
             delete_note,
+            update_note,
             set_color,
             hide_panel
         ])
