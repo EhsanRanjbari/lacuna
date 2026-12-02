@@ -1,19 +1,26 @@
+/* The window has the native Acrylic blur behind it. The page adds the tint and the glass edges. */
 :root {
-  --bg: #ffffff;
-  --surface: #f4f4f6;
+  --surface: rgba(255, 255, 255, 0.45);
+  --edge: rgba(255, 255, 255, 0.65);
+  --sheen: rgba(255, 255, 255, 0.3);
   --text: #17171a;
-  --muted: #8a8a94;
+  --muted: #5c5c66;
   --accent: #8b7cf6;
   color-scheme: light dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #131316;
-    --surface: #1d1d22;
-    --text: #ececf1;
-    --muted: #7c7c88;
+    --surface: rgba(255, 255, 255, 0.08);
+    --edge: rgba(255, 255, 255, 0.16);
+    --sheen: rgba(255, 255, 255, 0.1);
+    --text: #f2f2f5;
+    --muted: #a5a5b0;
   }
+}
+
+html {
+  background: transparent;
 }
 
 * {
@@ -26,7 +33,7 @@ body {
   height: 100vh;
   margin: 0;
   padding: 14px;
-  background: var(--bg);
+  background: transparent;
   color: var(--text);
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
@@ -54,7 +61,7 @@ textarea {
   display: block;
   width: 100%;
   padding: 10px;
-  border: 1px solid transparent;
+  border: 1px solid var(--edge);
   border-radius: 10px;
   background: var(--surface);
   color: inherit;
@@ -84,7 +91,7 @@ textarea:focus {
   width: 18px;
   height: 18px;
   padding: 0;
-  border: 2px solid var(--bg);
+  border: 2px solid #fff;
   border-radius: 50%;
   background: var(--c);
   cursor: pointer;
@@ -101,9 +108,9 @@ textarea:focus {
 
 #save {
   padding: 6px 14px;
-  border: 0;
+  border: 1px solid var(--edge);
   border-radius: 8px;
-  background: var(--accent);
+  background: color-mix(in srgb, var(--accent) 70%, transparent);
   color: #fff;
   font: inherit;
   font-weight: 600;
@@ -127,9 +134,11 @@ textarea:focus {
   position: relative;
   margin-bottom: 8px;
   padding: 9px 28px 8px 12px;
-  border-left: 3px solid var(--c);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--c) 12%, var(--surface));
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background:
+    linear-gradient(160deg, var(--sheen), transparent 55%),
+    color-mix(in srgb, var(--c) 32%, transparent);
 }
 
 .note p {
