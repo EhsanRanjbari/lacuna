@@ -40,8 +40,11 @@ async function load() {
 async function submit() {
   const value = text.value.trim();
   if (!value) return;
+  const next = nextColor(color);
   await invoke("add_note", { text: value, color });
   text.value = "";
+  // The note is saved. A failure here loses only the color change.
+  await invoke("set_color", { color: next }).catch(() => {});
   invoke("hide_panel");
 }
 

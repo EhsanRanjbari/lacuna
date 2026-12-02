@@ -6,6 +6,7 @@ A small note program. A system-wide shortcut shows a note panel at the pointer.
 
 - `Ctrl+Alt+N` shows or hides the panel at the pointer. Assign this combination to a mouse button.
 - `Enter` saves the note. `Shift+Enter` makes a new line. `Esc` discards the text and closes the panel.
+- After each saved note, the selected color moves to the next one. A click on a color dot sets the color for the next note only.
 - The icon in the notification area opens the list of notes. A right-click shows the menu.
 - The notes are in `%APPDATA%\dev.lacuna.notes\notes.json`.
 
