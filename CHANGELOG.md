@@ -1,0 +1,22 @@
+# Changelog
+
+This file lists the changes of the Lacuna desktop program for each version.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/).
+
+The Chrome extension in `chrome/` is not part of the releases.
+
+## [0.1.0]
+
+The first release, for Windows.
+
+### Added
+
+- A floating note panel that shows at the pointer, in all programs, when you push a system-wide shortcut.
+- A setting for the shortcut in the notes window. The default is `Ctrl+Alt+N`.
+- Six note colors. After each saved note, the selected color moves to the next one.
+- A list of notes, sorted by time, with edit and delete for each note.
+- A glass theme that follows the light or dark setting of Windows.
+- An icon in the notification area with a menu, which includes "Start with Windows".
+- A guard that lets only one copy of the program run.
+
+[0.1.0]: https://github.com/EhsanRanjbari/lacuna/releases/tag/v0.1.0
