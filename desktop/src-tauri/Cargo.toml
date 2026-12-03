@@ -1,7 +1,12 @@
 [package]
 name = "lacuna"
+# The program, the installer and the release tag use this version.
 version = "0.1.0"
 edition = "2021"
+description = "Quick notes at the pointer"
+authors = ["Ehsan Ranjbari"]
+license = "MIT"
+repository = "https://github.com/EhsanRanjbari/lacuna"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

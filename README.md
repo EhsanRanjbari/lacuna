@@ -13,9 +13,27 @@ Quick notes at the pointer. A shortcut shows a small panel, you write the note, 
 
 The two versions keep their notes separately. There is no sync.
 
+## Install
+
+The program is for Windows 11. It needs the Microsoft Edge WebView2 Runtime, which Windows 11 has. Windows 10 is not tested.
+
+1. Open the [Releases](https://github.com/EhsanRanjbari/lacuna/releases) page and download one of these files:
+   - `Lacuna_<version>_x64-setup.exe`: the installer. It installs for your user only and does not need administrator rights.
+   - `Lacuna_<version>_x64-portable.zip`: the program without an installer. Unpack it into a folder and start `lacuna.exe`.
+2. The program is not signed. Windows shows the message "Windows protected your PC" at the first start. Click **More info**, then **Run anyway**.
+3. Start Lacuna. Its icon shows in the notification area.
+
+Notes about the install:
+
+- Your notes are in `%APPDATA%\io.github.ehsanranjbari.lacuna\notes.json`. The installer and the portable program use the same file.
+- "Start with Windows" starts the copy of the program that you set it in. If you used the portable program before the installer, set "Start with Windows" to off there, and set it to on in the installed program.
+- To uninstall, use **Apps** in the Windows settings. The uninstaller has a checkbox "Delete the application data". If you select it, your notes are deleted also.
+
+See [`CHANGELOG.md`](CHANGELOG.md) for the changes of each version.
+
 ## Desktop program
 
-See [`desktop/README.md`](desktop/README.md) for the build steps and the use.
+See [`desktop/README.md`](desktop/README.md) for the use and the build steps.
 
 ## Chrome extension
 
