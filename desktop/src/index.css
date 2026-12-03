@@ -23,6 +23,14 @@ html {
   background: transparent;
 }
 
+/* Inter is used only for the title. Its license is in fonts/Inter-LICENSE.txt. */
+@font-face {
+  font-family: "Inter";
+  font-weight: 600;
+  font-display: block;
+  src: url("fonts/inter-latin-600.woff2") format("woff2");
+}
+
 * {
   box-sizing: border-box;
 }
@@ -38,21 +46,26 @@ body {
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
+/* The title is in the centre column, so that the count at the right does not move it. */
 header {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: baseline;
-  justify-content: space-between;
   margin-bottom: 10px;
 }
 
 h1 {
+  grid-column: 2;
   margin: 0;
-  font-size: 14px;
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 22px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: -0.01em;
 }
 
 #count {
+  grid-column: 3;
+  justify-self: end;
   color: var(--muted);
   font-size: 11px;
 }
