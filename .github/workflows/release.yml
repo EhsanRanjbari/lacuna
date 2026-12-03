@@ -15,9 +15,10 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request stops the old test run. A release run is not stopped.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -79,7 +80,7 @@ jobs:
             echo "To check a download, run this command in PowerShell and compare the result with \`SHA256SUMS.txt\`:"
             echo
             echo '```'
-            echo "Get-FileHash .\\Lacuna_${VERSION}_x64-setup.exe -Algorithm SHA256"
+            echo "(Get-FileHash .\\Lacuna_${VERSION}_x64-setup.exe -Algorithm SHA256).Hash.ToLower()"
             echo '```'
           } > dist/notes.md
           cat dist/notes.md
@@ -143,6 +144,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
+
+          # The files are from the commit of this run. Stop if the tag moved to a different commit.
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$GITHUB_REF_NAME" --jq .sha)
+          if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME moved after this run started."
+            exit 1
+          fi
+
+          # A second run must not make a second draft. Replace an old draft, but not a published release.
+          if is_draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$is_draft" != "true" ]; then
+              echo "::error::A published release for $GITHUB_REF_NAME exists."
+              exit 1
+            fi
+            gh release delete "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             --draft \

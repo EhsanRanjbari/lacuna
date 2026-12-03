@@ -28,12 +28,13 @@ A release is made by the workflow `.github/workflows/release.yml`. A version tag
 
 Do not publish a draft after you deleted its tag. GitHub then makes a new tag at the newest commit of `main`, but the files are from the old build.
 
-- **A temporary failure**, for example a download error on the runner: open the workflow run and click **Re-run failed jobs**. Do not change the tag.
+- **A temporary failure**, for example a download error on the runner: open the workflow run and click **Re-run failed jobs**. Do not change the tag. The workflow replaces a draft from an earlier attempt.
 - **An error in the code or in the workflow, or a draft with wrong files:**
-  1. Delete the draft, if there is one: `gh release delete vX.Y.Z --yes`
-  2. Delete the tag: `git push origin --delete vX.Y.Z`, then `git tag -d vX.Y.Z`
-  3. Correct the error with a pull request.
-  4. Make the tag again, as in step 2 above.
+  1. If the workflow run is still in progress, cancel it.
+  2. Delete the draft, if there is one: `gh release delete vX.Y.Z --yes`
+  3. Delete the tag: `git push origin --delete vX.Y.Z`, then `git tag -d vX.Y.Z`
+  4. Correct the error with a pull request.
+  5. Make the tag again, as in step 2 of the release steps.
 - **An error in a release that is published:** do not move the tag. Make a new version.
 
 ## Test of the workflow
