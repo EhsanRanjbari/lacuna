@@ -120,6 +120,8 @@ save.addEventListener("click", submit);
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
+    // A key that is held must not close the list and then discard the text.
+    if (event.repeat) return;
     // With the list open, Esc closes only the list and keeps the text.
     if (listOpen) {
       setListOpen(false);

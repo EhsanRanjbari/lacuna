@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_dialog::DialogExt;
@@ -57,8 +57,9 @@ impl Data {
     }
 }
 
-// The list in the floating panel: None when it is closed, Some(true) when the panel grew upward.
-struct PanelList(Mutex<Option<bool>>);
+// The list in the floating panel: None when it is closed. When it is open, the value is the
+// distance in physical pixels that the panel moved up to make room for the list above the text box.
+struct PanelList(Mutex<Option<f64>>);
 
 // The registered shortcut, or the reason why none is registered.
 struct Hotkey(Mutex<Result<Shortcut, String>>);
@@ -226,15 +227,27 @@ async fn export_notes(
     Ok(true)
 }
 
-// The panel grows upward only if it has no room below and has room above.
-fn grows_upward(top: f64, small: f64, large: f64, area_top: f64, area_bottom: f64) -> bool {
-    let room_below = top + large <= area_bottom;
-    let room_above = top + small - large >= area_top;
-    !room_below && room_above
-}
-
-fn resize_panel(panel: &WebviewWindow, height: f64) {
-    let _ = panel.set_size(LogicalSize::new(PANEL_WIDTH, height));
+// Where the list goes: above the text box or below it, and the height of the panel with the list.
+// The list goes below if the large panel has room there, then above if it has room there.
+// If it has room on neither side, it takes the side with more room and a smaller height.
+fn list_placement(
+    top: f64,
+    small: f64,
+    large: f64,
+    area_top: f64,
+    area_bottom: f64,
+) -> (bool, f64) {
+    let room_below = area_bottom - top;
+    let room_above = top + small - area_top;
+    if room_below >= large {
+        (false, large)
+    } else if room_above >= large {
+        (true, large)
+    } else if room_above > room_below {
+        (true, room_above.max(small))
+    } else {
+        (false, room_below.max(small))
+    }
 }
 
 // Opens or closes the list in the floating panel. The text box stays at its place on the screen.
@@ -244,41 +257,41 @@ fn set_panel_list(app: AppHandle, list: State<PanelList>, open: bool) -> bool {
     let Some(panel) = app.get_webview_window("panel") else {
         return false;
     };
-    let mut state = list.0.lock().unwrap();
-    if open == state.is_some() {
-        return state.unwrap_or(false);
+    let mut shift = list.0.lock().unwrap();
+    if open == shift.is_some() {
+        return shift.is_some_and(|shift| shift > 0.0);
     }
 
     let scale = panel.scale_factor().unwrap_or(1.0);
+    let width = PANEL_WIDTH * scale;
     let small = PANEL_HEIGHT * scale;
     let large = PANEL_LIST_HEIGHT * scale;
     let position = panel.outer_position().ok();
 
     if !open {
-        if *state == Some(true) {
-            if let Some(position) = position {
-                let y = position.y as f64 + large - small;
-                let _ = panel.set_position(PhysicalPosition::new(position.x as f64, y));
-            }
+        // Move the panel down again by the distance that it moved up.
+        if let (Some(position), Some(up)) = (position, shift.filter(|up| *up > 0.0)) {
+            let y = position.y as f64 + up;
+            let _ = panel.set_position(PhysicalPosition::new(position.x as f64, y));
         }
-        resize_panel(&panel, PANEL_HEIGHT);
-        *state = None;
+        let _ = panel.set_size(PhysicalSize::new(width, small));
+        *shift = None;
         return false;
     }
 
-    let mut above = false;
+    let (mut above, mut height) = (false, large);
     if let (Some(position), Ok(Some(monitor))) = (position, panel.current_monitor()) {
         let area_top = monitor.position().y as f64 + EDGE_MARGIN;
         let area_bottom = monitor.position().y as f64 + monitor.size().height as f64 - EDGE_MARGIN;
         let top = position.y as f64;
-        above = grows_upward(top, small, large, area_top, area_bottom);
+        (above, height) = list_placement(top, small, large, area_top, area_bottom);
         if above {
-            let y = top + small - large;
+            let y = top + small - height;
             let _ = panel.set_position(PhysicalPosition::new(position.x as f64, y));
         }
     }
-    resize_panel(&panel, PANEL_LIST_HEIGHT);
-    *state = Some(above);
+    let _ = panel.set_size(PhysicalSize::new(width, height));
+    *shift = Some(if above { height - small } else { 0.0 });
     above
 }
 
@@ -308,7 +321,7 @@ fn toggle_panel(app: &AppHandle) {
 
     // Each open starts with the small panel, without the list.
     *app.state::<PanelList>().0.lock().unwrap() = None;
-    resize_panel(&panel, PANEL_HEIGHT);
+    let _ = panel.set_size(LogicalSize::new(PANEL_WIDTH, PANEL_HEIGHT));
 
     if let Ok(cursor) = app.cursor_position() {
         let (mut x, mut y) = (cursor.x, cursor.y);
@@ -516,14 +529,46 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_grows_upward_only_without_room_below() {
+    fn the_list_goes_below_then_above_then_to_the_side_with_more_room() {
         // A monitor area from 8 to 1072, a small panel of 140 and a large panel of 420.
-        assert!(!grows_upward(100.0, 140.0, 420.0, 8.0, 1072.0));
-        assert!(!grows_upward(652.0, 140.0, 420.0, 8.0, 1072.0));
-        assert!(grows_upward(653.0, 140.0, 420.0, 8.0, 1072.0));
-        assert!(grows_upward(932.0, 140.0, 420.0, 8.0, 1072.0));
-        // A monitor that is too small for the large panel in the two directions.
-        assert!(!grows_upward(200.0, 140.0, 420.0, 8.0, 472.0));
+        assert_eq!(
+            list_placement(100.0, 140.0, 420.0, 8.0, 1072.0),
+            (false, 420.0)
+        );
+        assert_eq!(
+            list_placement(652.0, 140.0, 420.0, 8.0, 1072.0),
+            (false, 420.0)
+        );
+        assert_eq!(
+            list_placement(653.0, 140.0, 420.0, 8.0, 1072.0),
+            (true, 420.0)
+        );
+        assert_eq!(
+            list_placement(932.0, 140.0, 420.0, 8.0, 1072.0),
+            (true, 420.0)
+        );
+        // A monitor area from 8 to 472 has room for the large panel on neither side.
+        assert_eq!(
+            list_placement(100.0, 140.0, 420.0, 8.0, 472.0),
+            (false, 372.0)
+        );
+        assert_eq!(
+            list_placement(250.0, 140.0, 420.0, 8.0, 472.0),
+            (true, 382.0)
+        );
+        // The panel never becomes smaller than the small panel.
+        assert_eq!(
+            list_placement(400.0, 140.0, 420.0, 390.0, 472.0),
+            (true, 150.0)
+        );
+        assert_eq!(
+            list_placement(400.0, 140.0, 420.0, 395.0, 410.0),
+            (true, 145.0)
+        );
+        assert_eq!(
+            list_placement(10.0, 140.0, 420.0, 8.0, 100.0),
+            (true, 142.0)
+        );
     }
 
     #[test]
