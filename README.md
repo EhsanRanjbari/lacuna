@@ -29,7 +29,7 @@ Notes about the install:
 - "Start with Windows" starts the copy of the program that you set it in. If you used the portable program before the installer, set "Start with Windows" to off there, and set it to on in the installed program.
 - To uninstall, use **Apps** in the Windows settings. The uninstaller has a checkbox "Delete the application data". If you select it, your notes are deleted also.
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the changes of each version.
+See [`CHANGELOG.md`](CHANGELOG.md) for the changes of each version, and [`RELEASING.md`](RELEASING.md) for the steps to make a release.
 
 ## Desktop program
 
