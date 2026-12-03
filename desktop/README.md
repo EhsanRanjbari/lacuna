@@ -9,6 +9,7 @@ A small note program. A system-wide shortcut shows a note panel at the pointer.
 - `Enter` saves the note. `Shift+Enter` makes a new line. `Esc` discards the text and closes the panel.
 - After each saved note, the selected color moves to the next one. A click on a color dot sets the color for the next note only.
 - In the list of notes, the pencil icon on a note lets you change its text. `Enter` saves, `Shift+Enter` makes a new line, `Esc` cancels.
+- The small icon at the top left of the list of notes exports all notes into one file. In the "Save as" window, select the file type Markdown (`.md`) or Text (`.txt`).
 - The icon in the notification area opens the list of notes. A right-click shows the menu.
 - The notes are in `%APPDATA%\io.github.ehsanranjbari.lacuna\notes.json`.
 

@@ -7,6 +7,7 @@ const colorsEl = document.getElementById("colors");
 const notesEl = document.getElementById("notes");
 const emptyEl = document.getElementById("empty");
 const countEl = document.getElementById("count");
+const exportEl = document.getElementById("export");
 const keysEl = document.getElementById("keys");
 const changeEl = document.getElementById("change");
 const shortcutMessageEl = document.getElementById("shortcut-message");
@@ -14,8 +15,17 @@ const shortcutMessageEl = document.getElementById("shortcut-message");
 const PENCIL_ICON =
   '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 2.5l2.5 2.5L5.5 13l-3.2.7.7-3.2z"/><path d="M9.5 4l2.5 2.5"/></svg>';
 
+const EXPORT_ICON =
+  '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8"/><path d="M4.5 6.5L8 10l3.5-3.5"/><path d="M2.5 11v2.5h11V11"/></svg>';
+const CHECK_ICON =
+  '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg>';
+const EXPORT_LABEL = "Export notes";
+const EXPORT_DONE_MS = 1500;
+
 let notes = [];
 let color = COLORS[0];
+let exporting = false;
+let exportTimer = 0;
 // The note in edit mode: { id, text }. It is kept here because each data change rebuilds the list.
 let editing = null;
 let saving = false;
@@ -145,6 +155,7 @@ function renderNotes() {
     }
   }
   emptyEl.hidden = notes.length > 0;
+  exportEl.hidden = notes.length === 0;
   countEl.textContent = notes.length ? String(notes.length) : "";
 }
 
@@ -203,6 +214,43 @@ async function saveEdit() {
   renderNotes();
   return true;
 }
+
+function showExportState(icon, label, failed) {
+  exportEl.innerHTML = icon;
+  exportEl.title = label;
+  exportEl.setAttribute("aria-label", label);
+  exportEl.classList.toggle("failed", failed);
+}
+
+exportEl.addEventListener("click", async () => {
+  // The save dialog is open during the backend call. A second click must not open a second one.
+  if (exporting) return;
+  exporting = true;
+  clearTimeout(exportTimer);
+  showExportState(EXPORT_ICON, EXPORT_LABEL, false);
+  const now = Date.now();
+  try {
+    const saved = await invoke("export_notes", {
+      markdown: exportMarkdown(notes, now),
+      text: exportText(notes, now),
+      fileName: exportFileName(now),
+    });
+    if (saved) {
+      showExportState(CHECK_ICON, "The notes are exported", false);
+      exportTimer = setTimeout(
+        () => showExportState(EXPORT_ICON, EXPORT_LABEL, false),
+        EXPORT_DONE_MS
+      );
+    }
+  } catch (error) {
+    // The error stays until the next click.
+    showExportState(EXPORT_ICON, `The notes were not exported: ${error}`, true);
+  } finally {
+    exporting = false;
+  }
+});
+
+showExportState(EXPORT_ICON, EXPORT_LABEL, false);
 
 function renderShortcut() {
   if (recording) {

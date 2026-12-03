@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 The Chrome extension in `chrome/` is not part of the releases.
 
+## [Unreleased]
+
+### Added
+
+- Export of all notes as a Markdown file or a text file, with the small icon at the top left of the notes window.
+
 ## [0.1.0] - 2026-12-03
 
 The first release, for Windows.

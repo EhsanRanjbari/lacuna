@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     str::FromStr,
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
@@ -15,6 +15,7 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 const EDGE_MARGIN: f64 = 8.0;
@@ -180,6 +181,43 @@ fn set_shortcut(
     Ok(())
 }
 
+fn is_text_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("txt"))
+}
+
+// The extension of the file selects the form. All extensions but "txt" get Markdown.
+fn write_export(path: &Path, markdown: &str, text: &str) -> Result<(), String> {
+    let content = if is_text_path(path) { text } else { markdown };
+    fs::write(path, content).map_err(|e| e.to_string())
+}
+
+// Returns false when the user closes the dialog without a file.
+// This command is async, because the dialog must not block the main thread.
+#[tauri::command]
+async fn export_notes(
+    app: AppHandle,
+    markdown: String,
+    text: String,
+    file_name: String,
+) -> Result<bool, String> {
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_file_name(file_name)
+        .add_filter("Markdown", &["md"])
+        .add_filter("Text", &["txt"]);
+    if let Some(main) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&main);
+    }
+    let Some(file) = dialog.blocking_save_file() else {
+        return Ok(false);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    write_export(&path, &markdown, &text)?;
+    Ok(true)
+}
+
 #[tauri::command]
 fn hide_panel(app: AppHandle) {
     if let Some(panel) = app.get_webview_window("panel") {
@@ -233,6 +271,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app);
         }))
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec![HIDDEN_ARG]),
@@ -334,6 +373,7 @@ fn main() {
             set_color,
             get_shortcut,
             set_shortcut,
+            export_notes,
             hide_panel
         ])
         .run(tauri::generate_context!())
@@ -373,6 +413,36 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn only_the_txt_extension_selects_the_text_form() {
+        for name in ["a.txt", "a.TXT", "a.md.txt"] {
+            assert!(is_text_path(Path::new(name)), "{name}");
+        }
+        for name in ["a.md", "a.txt.md", "a", "txt", "a.text"] {
+            assert!(!is_text_path(Path::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_export_writes_the_form_of_the_extension() {
+        let dir = std::env::temp_dir().join(format!("lacuna-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for (name, expected) in [("notes.md", "markdown"), ("notes.TXT", "text")] {
+            let path = dir.join(name);
+            write_export(&path, "markdown", "text").unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), expected, "{name}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_export_reports_a_write_error() {
+        let path = std::env::temp_dir()
+            .join("lacuna-test-missing-folder")
+            .join("notes.md");
+        assert!(write_export(&path, "markdown", "text").is_err());
     }
 
     #[test]
