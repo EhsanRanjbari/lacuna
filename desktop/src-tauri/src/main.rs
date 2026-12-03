@@ -21,7 +21,8 @@ const EDGE_MARGIN: f64 = 8.0;
 const HIDDEN_ARG: &str = "--hidden";
 const DEFAULT_SHORTCUT: &str = "Control+Alt+KeyN";
 const KEY_NOT_USABLE: &str = "This key cannot be used. Try a different key.";
-const NOT_AVAILABLE: &str = "This combination is not available. Another program or Windows uses it.";
+const NOT_AVAILABLE: &str =
+    "This combination is not available. Another program or Windows uses it.";
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Note {
@@ -120,13 +121,15 @@ fn delete_note(app: AppHandle, store: State<Store>, id: u64) -> Result<(), Strin
 }
 
 #[tauri::command]
-fn update_note(
-    app: AppHandle,
-    store: State<Store>,
-    id: u64,
-    text: String,
-) -> Result<(), String> {
-    if !store.data.lock().unwrap().notes.iter().any(|note| note.id == id) {
+fn update_note(app: AppHandle, store: State<Store>, id: u64, text: String) -> Result<(), String> {
+    if !store
+        .data
+        .lock()
+        .unwrap()
+        .notes
+        .iter()
+        .any(|note| note.id == id)
+    {
         return Err("note not found".into());
     }
     store.update(&app, |data| {
@@ -364,7 +367,11 @@ mod tests {
     #[test]
     fn rejects_text_that_is_not_a_combination() {
         for text in ["", "bogus", "Control+Alt", "Control+IntlBackslash"] {
-            assert_eq!(parse_shortcut(text), Err(KEY_NOT_USABLE.to_string()), "{text}");
+            assert_eq!(
+                parse_shortcut(text),
+                Err(KEY_NOT_USABLE.to_string()),
+                "{text}"
+            );
         }
     }
 
