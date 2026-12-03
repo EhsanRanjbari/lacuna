@@ -77,6 +77,8 @@ jobs:
             echo
             echo "The program is not signed, thus Windows shows the message \"Windows protected your PC\". Click **More info**, then **Run anyway**."
             echo
+            echo "If the file does not start and no message shows, Windows blocked it because it is a download. Right-click the file, select **Properties**, select **Unblock**, and click **OK**. For the zip file, do this before you unpack it."
+            echo
             echo "To check a download, run this command in PowerShell and compare the result with \`SHA256SUMS.txt\`:"
             echo
             echo '```'

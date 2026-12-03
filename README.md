@@ -21,6 +21,8 @@ The program is for Windows 11. It needs the Microsoft Edge WebView2 Runtime, whi
    - `Lacuna_<version>_x64-setup.exe`: the installer. It installs for your user only and does not need administrator rights.
    - `Lacuna_<version>_x64-portable.zip`: the program without an installer. Unpack it into a folder and start `lacuna.exe`.
 2. Start the downloaded file: the installer, or `lacuna.exe` from the zip file. The program is not signed, thus Windows shows the message "Windows protected your PC". Click **More info**, then **Run anyway**.
+
+   If the file does not start and no message shows, Windows blocked it because it is a download. Right-click the file, select **Properties**, select **Unblock**, and click **OK**. For the zip file, do this before you unpack it.
 3. The installer can start Lacuna at the end. When Lacuna runs, its icon shows in the notification area.
 
 Notes about the install:
