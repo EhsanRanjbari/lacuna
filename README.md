@@ -24,3 +24,5 @@ See [`desktop/README.md`](desktop/README.md) for the build steps and the use.
 ## License
 
 MIT. See [`LICENSE`](LICENSE).
+
+The desktop program includes the Inter font, which has the SIL Open Font License 1.1. See [`desktop/src/fonts/Inter-LICENSE.txt`](desktop/src/fonts/Inter-LICENSE.txt).
