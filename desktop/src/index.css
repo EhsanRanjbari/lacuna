@@ -63,6 +63,36 @@ h1 {
   letter-spacing: -0.01em;
 }
 
+#export {
+  grid-column: 1;
+  justify-self: start;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+/* The display value above must not show a hidden button. */
+#export[hidden] {
+  display: none;
+}
+
+#export:hover,
+#export:focus-visible {
+  color: var(--text);
+}
+
+#export.failed {
+  color: #e5484d;
+}
+
 #count {
   grid-column: 3;
   justify-self: end;
