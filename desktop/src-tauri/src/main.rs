@@ -12,13 +12,18 @@ use serde::{Deserialize, Serialize};
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 const EDGE_MARGIN: f64 = 8.0;
+// The size of the floating panel in logical pixels. tauri.conf.json has the small size also,
+// and panel.css has the small height minus the padding.
+const PANEL_WIDTH: f64 = 300.0;
+const PANEL_HEIGHT: f64 = 140.0;
+const PANEL_LIST_HEIGHT: f64 = 420.0;
 const HIDDEN_ARG: &str = "--hidden";
 const DEFAULT_SHORTCUT: &str = "Control+Alt+KeyN";
 const KEY_NOT_USABLE: &str = "This key cannot be used. Try a different key.";
@@ -51,6 +56,9 @@ impl Data {
         }
     }
 }
+
+// The list in the floating panel: None when it is closed, Some(true) when the panel grew upward.
+struct PanelList(Mutex<Option<bool>>);
 
 // The registered shortcut, or the reason why none is registered.
 struct Hotkey(Mutex<Result<Shortcut, String>>);
@@ -218,6 +226,62 @@ async fn export_notes(
     Ok(true)
 }
 
+// The panel grows upward only if it has no room below and has room above.
+fn grows_upward(top: f64, small: f64, large: f64, area_top: f64, area_bottom: f64) -> bool {
+    let room_below = top + large <= area_bottom;
+    let room_above = top + small - large >= area_top;
+    !room_below && room_above
+}
+
+fn resize_panel(panel: &WebviewWindow, height: f64) {
+    let _ = panel.set_size(LogicalSize::new(PANEL_WIDTH, height));
+}
+
+// Opens or closes the list in the floating panel. The text box stays at its place on the screen.
+// Returns true if the list is above the text box.
+#[tauri::command]
+fn set_panel_list(app: AppHandle, list: State<PanelList>, open: bool) -> bool {
+    let Some(panel) = app.get_webview_window("panel") else {
+        return false;
+    };
+    let mut state = list.0.lock().unwrap();
+    if open == state.is_some() {
+        return state.unwrap_or(false);
+    }
+
+    let scale = panel.scale_factor().unwrap_or(1.0);
+    let small = PANEL_HEIGHT * scale;
+    let large = PANEL_LIST_HEIGHT * scale;
+    let position = panel.outer_position().ok();
+
+    if !open {
+        if *state == Some(true) {
+            if let Some(position) = position {
+                let y = position.y as f64 + large - small;
+                let _ = panel.set_position(PhysicalPosition::new(position.x as f64, y));
+            }
+        }
+        resize_panel(&panel, PANEL_HEIGHT);
+        *state = None;
+        return false;
+    }
+
+    let mut above = false;
+    if let (Some(position), Ok(Some(monitor))) = (position, panel.current_monitor()) {
+        let area_top = monitor.position().y as f64 + EDGE_MARGIN;
+        let area_bottom = monitor.position().y as f64 + monitor.size().height as f64 - EDGE_MARGIN;
+        let top = position.y as f64;
+        above = grows_upward(top, small, large, area_top, area_bottom);
+        if above {
+            let y = top + small - large;
+            let _ = panel.set_position(PhysicalPosition::new(position.x as f64, y));
+        }
+    }
+    resize_panel(&panel, PANEL_LIST_HEIGHT);
+    *state = Some(above);
+    above
+}
+
 #[tauri::command]
 fn hide_panel(app: AppHandle) {
     if let Some(panel) = app.get_webview_window("panel") {
@@ -241,6 +305,10 @@ fn toggle_panel(app: &AppHandle) {
         let _ = panel.hide();
         return;
     }
+
+    // Each open starts with the small panel, without the list.
+    *app.state::<PanelList>().0.lock().unwrap() = None;
+    resize_panel(&panel, PANEL_HEIGHT);
 
     if let Ok(cursor) = app.cursor_position() {
         let (mut x, mut y) = (cursor.x, cursor.y);
@@ -300,6 +368,7 @@ fn main() {
             });
             let no_shortcut = hotkey.is_err();
             app.manage(Hotkey(Mutex::new(hotkey)));
+            app.manage(PanelList(Mutex::new(None)));
             app.manage(Store {
                 path,
                 data: Mutex::new(data),
@@ -374,6 +443,7 @@ fn main() {
             get_shortcut,
             set_shortcut,
             export_notes,
+            set_panel_list,
             hide_panel
         ])
         .run(tauri::generate_context!())
@@ -443,6 +513,17 @@ mod tests {
             .join("lacuna-test-missing-folder")
             .join("notes.md");
         assert!(write_export(&path, "markdown", "text").is_err());
+    }
+
+    #[test]
+    fn the_panel_grows_upward_only_without_room_below() {
+        // A monitor area from 8 to 1072, a small panel of 140 and a large panel of 420.
+        assert!(!grows_upward(100.0, 140.0, 420.0, 8.0, 1072.0));
+        assert!(!grows_upward(652.0, 140.0, 420.0, 8.0, 1072.0));
+        assert!(grows_upward(653.0, 140.0, 420.0, 8.0, 1072.0));
+        assert!(grows_upward(932.0, 140.0, 420.0, 8.0, 1072.0));
+        // A monitor that is too small for the large panel in the two directions.
+        assert!(!grows_upward(200.0, 140.0, 420.0, 8.0, 472.0));
     }
 
     #[test]

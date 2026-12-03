@@ -7,6 +7,7 @@ A small note program. A system-wide shortcut shows a note panel at the pointer.
 - The shortcut shows or hides the panel at the pointer. The default is `Ctrl+Alt+N`. Assign the combination to a mouse button.
 - To change the shortcut, click **Change** at the bottom of the list of notes and push the new combination. It needs `Ctrl`, `Alt` or `Win` and one more key. `F13` to `F24` are also possible alone.
 - `Enter` saves the note. `Shift+Enter` makes a new line. `Esc` discards the text and closes the panel.
+- The list icon next to the color dots shows all notes in the panel, for reading. A second click or `Esc` closes the list.
 - After each saved note, the selected color moves to the next one. A click on a color dot sets the color for the next note only.
 - In the list of notes, the pencil icon on a note lets you change its text. `Enter` saves, `Shift+Enter` makes a new line, `Esc` cancels.
 - The small icon at the top left of the list of notes exports all notes into one file. In the "Save as" window, select the file type Markdown (`.md`) or Text (`.txt`).

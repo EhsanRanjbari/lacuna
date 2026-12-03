@@ -5,8 +5,11 @@ const panel = document.querySelector(".panel");
 const text = document.getElementById("text");
 const colorsEl = document.getElementById("colors");
 const save = document.getElementById("save");
+const listButton = document.getElementById("list");
+const notesEl = document.getElementById("notes");
 
 let color = COLORS[0];
+let listOpen = false;
 
 function renderColors() {
   colorsEl.replaceChildren(
@@ -30,7 +33,69 @@ function renderColors() {
   panel.style.setProperty("--accent", color);
 }
 
+function renderNotes(notes) {
+  const sorted = [...notes].sort((a, b) => b.time - a.time);
+  notesEl.replaceChildren(
+    ...sorted.map((note) => {
+      const li = document.createElement("li");
+      li.className = "note";
+      li.style.setProperty("--c", note.color);
+
+      const p = document.createElement("p");
+      p.textContent = note.text;
+
+      const time = document.createElement("time");
+      time.textContent = formatTime(note.time);
+
+      li.append(p, time);
+      return li;
+    })
+  );
+  if (sorted.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "empty";
+    empty.textContent = "No notes yet.";
+    notesEl.append(empty);
+  }
+}
+
+// The backend changes the size of the window. It answers true if the panel grew upward,
+// because there was no room below. The list is then above the text box.
+async function setListOpen(open) {
+  if (open === listOpen) return;
+  listOpen = open;
+  if (open) {
+    const data = await invoke("get_data");
+    if (!listOpen) return;
+    renderNotes(data.notes);
+  }
+  const above = await invoke("set_panel_list", { open });
+  if (open !== listOpen) return;
+  panel.classList.toggle("list-above", open && above);
+  notesEl.hidden = !open;
+  listButton.setAttribute("aria-expanded", String(open));
+}
+
+// The backend shows the small panel at each open, so the page only sets its own state.
+function resetList() {
+  listOpen = false;
+  panel.classList.remove("list-above");
+  notesEl.hidden = true;
+  listButton.setAttribute("aria-expanded", "false");
+}
+
+listButton.addEventListener("click", () => {
+  setListOpen(!listOpen);
+  text.focus();
+});
+
+// A click in the list must not stop the typing. A text selection stays, so that the user can copy it.
+notesEl.addEventListener("mouseup", () => {
+  if (window.getSelection().isCollapsed) text.focus();
+});
+
 async function load() {
+  resetList();
   const data = await invoke("get_data");
   color = data.color || COLORS[0];
   renderColors();
@@ -55,6 +120,12 @@ save.addEventListener("click", submit);
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
+    // With the list open, Esc closes only the list and keeps the text.
+    if (listOpen) {
+      setListOpen(false);
+      text.focus();
+      return;
+    }
     text.value = "";
     invoke("hide_panel");
   } else if (event.key === "Enter" && !event.shiftKey && event.target === text) {

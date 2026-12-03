@@ -34,15 +34,6 @@ let shortcut = { shortcut: "", error: null };
 let recording = false;
 let shortcutMessage = "";
 
-function formatTime(ms) {
-  return new Date(ms).toLocaleString([], {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 function renderColors() {
   colorsEl.replaceChildren(
     ...COLORS.map((c) => {

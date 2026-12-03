@@ -7,14 +7,26 @@
   </head>
   <body>
     <div class="panel">
-      <textarea id="text" placeholder="Write a note…"></textarea>
-      <div class="bar">
-        <div id="colors" role="radiogroup" aria-label="Note color"></div>
-        <button type="button" id="save" title="Enter">Save</button>
+      <div class="compose">
+        <textarea id="text" placeholder="Write a note…"></textarea>
+        <div class="bar">
+          <div class="tools">
+            <div id="colors" role="radiogroup" aria-label="Note color"></div>
+            <button type="button" id="list" title="Notes" aria-label="Notes" aria-expanded="false" aria-controls="notes">
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 4h7.5M6 8h7.5M6 12h7.5" />
+                <path d="M2.5 4h.01M2.5 8h.01M2.5 12h.01" stroke-width="2" />
+              </svg>
+            </button>
+          </div>
+          <button type="button" id="save" title="Enter">Save</button>
+        </div>
       </div>
+      <ul id="notes" hidden></ul>
     </div>
 
     <script src="colors.js"></script>
+    <script src="time.js"></script>
     <script src="panel.js"></script>
   </body>
 </html>

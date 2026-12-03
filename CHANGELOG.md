@@ -10,6 +10,7 @@ The Chrome extension in `chrome/` is not part of the releases.
 ### Added
 
 - Export of all notes as a Markdown file or a text file, with the small icon at the top left of the notes window.
+- A list of all notes in the floating panel, with the small list icon next to the color dots.
 
 ## [0.1.0] - 2026-12-03
 
