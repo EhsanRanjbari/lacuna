@@ -19,7 +19,7 @@ A small note program. A system-wide shortcut shows a note panel at the pointer.
 3. Install the Tauri command: `cargo install tauri-cli --version "^2" --locked`
 4. Clone the repository to a Windows drive, for example `C:\dev\lacuna`. A build on the WSL network path is slow and can fail.
 5. In the `desktop` folder:
-   - `cargo tauri dev` builds and starts the program for a test.
+   - `cargo tauri dev` builds and starts the program for a test. Quit an installed Lacuna first. The test build uses the same notes file, and only one copy of the program can run.
    - `cargo tauri build` makes the program `src-tauri\target\release\lacuna.exe` and the installer `src-tauri\target\release\bundle\nsis\Lacuna_<version>_x64-setup.exe`.
 
 Node.js is not necessary for the build. The files in `src` are plain HTML, CSS and JavaScript.
