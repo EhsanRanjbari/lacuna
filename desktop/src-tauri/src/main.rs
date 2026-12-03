@@ -148,6 +148,8 @@ fn get_shortcut(store: State<Store>, hotkey: State<Hotkey>) -> ShortcutInfo {
     ShortcutInfo { shortcut, error }
 }
 
+// Keep this command not async. It then runs on the main thread, where a register call
+// cannot block while the lock is held.
 #[tauri::command]
 fn set_shortcut(
     app: AppHandle,

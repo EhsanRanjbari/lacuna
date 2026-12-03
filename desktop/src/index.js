@@ -204,12 +204,6 @@ async function saveEdit() {
   return true;
 }
 
-const KEY_LABELS = { Control: "Ctrl", Super: "Win" };
-
-function keyLabel(token) {
-  return KEY_LABELS[token] || token.replace(/^(Key|Digit)(?=.$)/, "");
-}
-
 function renderShortcut() {
   if (recording) {
     keysEl.textContent = "Press the new combination…";
@@ -238,16 +232,6 @@ function stopRecording(message = "") {
   renderShortcut();
 }
 
-// Windows registers a shortcut by the letter on the key, but event.code is the key position.
-// For letters and digits, keyCode follows the keyboard layout.
-function keyToken(event) {
-  const k = event.keyCode;
-  if ((k >= 65 && k <= 90) || (k >= 48 && k <= 57)) {
-    return (k >= 65 ? "Key" : "Digit") + String.fromCharCode(k);
-  }
-  return event.code;
-}
-
 async function recordKey(event) {
   if (!recording) return;
   event.preventDefault();
@@ -257,34 +241,24 @@ async function recordKey(event) {
     stopRecording();
     return;
   }
-  if (["Control", "Alt", "Shift", "Meta", "AltGraph"].includes(event.key)) return;
-
-  const token = keyToken(event);
-  // Without Ctrl, Alt or Win, the shortcut would block that key in all programs.
-  const valid =
-    token && (event.ctrlKey || event.altKey || event.metaKey || /^F(1[3-9]|2[0-4])$/.test(token));
-  if (!valid) {
+  const combination = shortcutFromEvent(event);
+  if (combination === "") return;
+  if (combination === null) {
     shortcutMessage = "Use Ctrl, Alt or Win with one more key.";
     renderShortcut();
     return;
   }
 
-  const combination = [
-    event.ctrlKey && "Control",
-    event.altKey && "Alt",
-    event.shiftKey && "Shift",
-    event.metaKey && "Super",
-    token,
-  ]
-    .filter(Boolean)
-    .join("+");
+  // The record mode ends before the backend call, so that a second key cannot start a second call.
+  recording = false;
   try {
     await invoke("set_shortcut", { shortcut: combination });
-    shortcut = await invoke("get_shortcut");
-    stopRecording();
+    shortcutMessage = "";
   } catch (error) {
-    stopRecording(String(error));
+    shortcutMessage = String(error);
   }
+  shortcut = await invoke("get_shortcut");
+  renderShortcut();
 }
 
 changeEl.addEventListener("click", () => {
@@ -298,6 +272,8 @@ changeEl.addEventListener("click", () => {
 });
 
 document.addEventListener("keydown", recordKey, true);
+// The record mode must not stay on when the user goes to a different field or window.
+changeEl.addEventListener("blur", () => stopRecording());
 window.addEventListener("blur", () => stopRecording());
 
 async function load() {

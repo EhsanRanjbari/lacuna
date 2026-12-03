@@ -21,6 +21,8 @@ A small note program. A system-wide shortcut shows a note panel at the pointer.
 5. In the `desktop` folder:
    - `cargo tauri dev` builds and starts the program for a test.
    - `cargo tauri build` makes `src-tauri\target\release\lacuna.exe`.
-   - `cargo test` in `src-tauri` runs the tests.
+   - `cargo test` in `src-tauri` runs the Rust tests.
+
+`node --test` in the `desktop` folder runs the JavaScript tests. Only these tests need Node.js.
 
 Node.js is not necessary. The files in `src` are plain HTML, CSS and JavaScript.
