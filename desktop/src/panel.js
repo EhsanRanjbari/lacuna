@@ -33,31 +33,19 @@ function renderColors() {
   panel.style.setProperty("--accent", color);
 }
 
-function renderNotes(notes) {
-  const sorted = [...notes].sort((a, b) => b.time - a.time);
-  notesEl.replaceChildren(
-    ...sorted.map((note) => {
-      const li = document.createElement("li");
-      li.className = "note";
-      li.style.setProperty("--c", note.color);
-
-      const p = document.createElement("p");
-      p.textContent = note.text;
-
-      const time = document.createElement("time");
-      time.textContent = formatTime(note.time);
-
-      li.append(p, time);
-      return li;
-    })
-  );
-  if (sorted.length === 0) {
+// The list of notes with edit and delete. The notes window uses the same code.
+const list = createNotesList(notesEl, {
+  invoke,
+  onRender(shown) {
+    if (shown.length > 0) return;
     const empty = document.createElement("li");
     empty.className = "empty";
     empty.textContent = "No notes yet.";
     notesEl.append(empty);
-  }
-}
+  },
+  // After an edit or a delete, the next key must go to the text box again.
+  onDone: () => text.focus(),
+});
 
 // The backend changes the size of the window. It answers true if the panel grew upward,
 // because there was no room below. The list is then above the text box.
@@ -67,7 +55,9 @@ async function setListOpen(open) {
   if (open) {
     const data = await invoke("get_data");
     if (!listOpen) return;
-    renderNotes(data.notes);
+    list.setNotes(data.notes);
+  } else {
+    list.cancelEdit();
   }
   const above = await invoke("set_panel_list", { open });
   if (open !== listOpen) return;
@@ -78,6 +68,7 @@ async function setListOpen(open) {
 
 // The backend shows the small panel at each open, so the page only sets its own state.
 function resetList() {
+  list.cancelEdit();
   listOpen = false;
   panel.classList.remove("list-above");
   notesEl.hidden = true;
@@ -90,8 +81,16 @@ listButton.addEventListener("click", () => {
 });
 
 // A click in the list must not stop the typing. A text selection stays, so that the user can copy it.
-notesEl.addEventListener("mouseup", () => {
+notesEl.addEventListener("mouseup", (event) => {
+  if (list.isEditing() || event.target.closest("button, textarea")) return;
   if (window.getSelection().isCollapsed) text.focus();
+});
+
+// An edit or a delete in the list changes the notes. Read them again while the list is open.
+listen("data-changed", async () => {
+  if (!listOpen) return;
+  const data = await invoke("get_data");
+  if (listOpen) list.setNotes(data.notes);
 });
 
 async function load() {
@@ -122,7 +121,12 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     // A key that is held must not close the list and then discard the text.
     if (event.repeat) return;
-    // With the list open, Esc closes only the list and keeps the text.
+    // From inside to outside: an open edit, then the list, then the panel.
+    if (list.isEditing()) {
+      list.cancelEdit();
+      text.focus();
+      return;
+    }
     if (listOpen) {
       setListOpen(false);
       text.focus();
@@ -132,7 +136,8 @@ document.addEventListener("keydown", (event) => {
     invoke("hide_panel");
   } else if (event.key === "Enter" && !event.shiftKey && event.target === text) {
     event.preventDefault();
-    submit();
+    // A held key that saved an edit in the list must not also save the text box.
+    if (!event.repeat) submit();
   }
 });
 

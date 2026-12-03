@@ -3,7 +3,8 @@ const PENCIL_ICON =
 
 // A list of notes, newest first, with edit and delete for each note.
 // `invoke` calls the backend. `onRender(notes)` runs after each render of the list.
-function createNotesList(listEl, { invoke, onRender }) {
+// `onDone()` runs after an edit closes and after a delete, so that the page can move the focus.
+function createNotesList(listEl, { invoke, onRender, onDone = () => {} }) {
   let notes = [];
   // The note in edit mode: { id, text }. It is kept here because each data change rebuilds the list.
   let editing = null;
@@ -19,11 +20,14 @@ function createNotesList(listEl, { invoke, onRender }) {
       area.title = "";
     });
     area.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" && event.key !== "Enter") return;
+      // These two keys are for the editor only. The page must not also close or save something.
+      event.stopPropagation();
       if (event.key === "Escape") {
         cancelEdit();
-      } else if (event.key === "Enter" && !event.shiftKey) {
+      } else if (!event.shiftKey) {
         event.preventDefault();
-        saveEdit();
+        if (!event.repeat) saveEdit();
       }
     });
 
@@ -89,7 +93,10 @@ function createNotesList(listEl, { invoke, onRender }) {
         del.className = "icon delete-button";
         del.textContent = "×";
         del.title = "Delete";
-        del.addEventListener("click", () => invoke("delete_note", { id: note.id }));
+        del.addEventListener("click", async () => {
+          await invoke("delete_note", { id: note.id });
+          onDone();
+        });
 
         li.append(p, time, edit, del);
         return li;
@@ -130,9 +137,10 @@ function createNotesList(listEl, { invoke, onRender }) {
   }
 
   function cancelEdit() {
-    if (saving) return;
+    if (!editing || saving) return;
     editing = null;
     renderNotes();
+    onDone();
   }
 
   // Returns true when the edit mode is closed.
@@ -159,6 +167,7 @@ function createNotesList(listEl, { invoke, onRender }) {
     }
     editing = null;
     renderNotes();
+    onDone();
     return true;
   }
 
@@ -167,5 +176,7 @@ function createNotesList(listEl, { invoke, onRender }) {
       notes = next;
       renderNotes();
     },
+    cancelEdit,
+    isEditing: () => editing !== null,
   };
 }

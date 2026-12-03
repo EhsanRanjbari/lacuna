@@ -68,6 +68,10 @@
   max-height: calc(12lh + 22px);
 }
 
+.note .edit:focus {
+  border-color: var(--accent);
+}
+
 .note .edit.invalid {
   border-color: #e5484d;
 }
