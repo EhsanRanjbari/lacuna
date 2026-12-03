@@ -25,6 +25,7 @@ const EXPORT_DONE_MS = 1500;
 let notes = [];
 let color = COLORS[0];
 let exporting = false;
+let exportTimer = 0;
 // The note in edit mode: { id, text }. It is kept here because each data change rebuilds the list.
 let editing = null;
 let saving = false;
@@ -225,6 +226,7 @@ exportEl.addEventListener("click", async () => {
   // The save dialog is open during the backend call. A second click must not open a second one.
   if (exporting) return;
   exporting = true;
+  clearTimeout(exportTimer);
   showExportState(EXPORT_ICON, EXPORT_LABEL, false);
   const now = Date.now();
   try {
@@ -235,9 +237,10 @@ exportEl.addEventListener("click", async () => {
     });
     if (saved) {
       showExportState(CHECK_ICON, "The notes are exported", false);
-      setTimeout(() => {
-        if (!exporting) showExportState(EXPORT_ICON, EXPORT_LABEL, false);
-      }, EXPORT_DONE_MS);
+      exportTimer = setTimeout(
+        () => showExportState(EXPORT_ICON, EXPORT_LABEL, false),
+        EXPORT_DONE_MS
+      );
     }
   } catch (error) {
     // The error stays until the next click.
