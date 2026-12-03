@@ -7,6 +7,9 @@ const colorsEl = document.getElementById("colors");
 const notesEl = document.getElementById("notes");
 const emptyEl = document.getElementById("empty");
 const countEl = document.getElementById("count");
+const keysEl = document.getElementById("keys");
+const changeEl = document.getElementById("change");
+const shortcutMessageEl = document.getElementById("shortcut-message");
 
 const PENCIL_ICON =
   '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 2.5l2.5 2.5L5.5 13l-3.2.7.7-3.2z"/><path d="M9.5 4l2.5 2.5"/></svg>';
@@ -16,6 +19,10 @@ let color = COLORS[0];
 // The note in edit mode: { id, text }. It is kept here because each data change rebuilds the list.
 let editing = null;
 let saving = false;
+// The shortcut from the backend: { shortcut, error }. The error says why it is not active.
+let shortcut = { shortcut: "", error: null };
+let recording = false;
+let shortcutMessage = "";
 
 function formatTime(ms) {
   return new Date(ms).toLocaleString([], {
@@ -197,12 +204,110 @@ async function saveEdit() {
   return true;
 }
 
+const KEY_LABELS = { Control: "Ctrl", Super: "Win" };
+
+function keyLabel(token) {
+  return KEY_LABELS[token] || token.replace(/^(Key|Digit)(?=.$)/, "");
+}
+
+function renderShortcut() {
+  if (recording) {
+    keysEl.textContent = "Press the new combination…";
+  } else {
+    keysEl.replaceChildren(
+      ...shortcut.shortcut.split("+").map((token) => {
+        const kbd = document.createElement("kbd");
+        kbd.textContent = keyLabel(token);
+        return kbd;
+      })
+    );
+  }
+  changeEl.textContent = recording ? "Cancel" : "Change";
+  changeEl.title = recording ? "Esc" : "";
+
+  const message =
+    shortcutMessage || (shortcut.error ? `This shortcut is not active. ${shortcut.error}` : "");
+  shortcutMessageEl.textContent = message;
+  shortcutMessageEl.hidden = !message;
+}
+
+function stopRecording(message = "") {
+  if (!recording) return;
+  recording = false;
+  shortcutMessage = message;
+  renderShortcut();
+}
+
+// Windows registers a shortcut by the letter on the key, but event.code is the key position.
+// For letters and digits, keyCode follows the keyboard layout.
+function keyToken(event) {
+  const k = event.keyCode;
+  if ((k >= 65 && k <= 90) || (k >= 48 && k <= 57)) {
+    return (k >= 65 ? "Key" : "Digit") + String.fromCharCode(k);
+  }
+  return event.code;
+}
+
+async function recordKey(event) {
+  if (!recording) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.repeat) return;
+  if (event.key === "Escape") {
+    stopRecording();
+    return;
+  }
+  if (["Control", "Alt", "Shift", "Meta", "AltGraph"].includes(event.key)) return;
+
+  const token = keyToken(event);
+  // Without Ctrl, Alt or Win, the shortcut would block that key in all programs.
+  const valid =
+    token && (event.ctrlKey || event.altKey || event.metaKey || /^F(1[3-9]|2[0-4])$/.test(token));
+  if (!valid) {
+    shortcutMessage = "Use Ctrl, Alt or Win with one more key.";
+    renderShortcut();
+    return;
+  }
+
+  const combination = [
+    event.ctrlKey && "Control",
+    event.altKey && "Alt",
+    event.shiftKey && "Shift",
+    event.metaKey && "Super",
+    token,
+  ]
+    .filter(Boolean)
+    .join("+");
+  try {
+    await invoke("set_shortcut", { shortcut: combination });
+    shortcut = await invoke("get_shortcut");
+    stopRecording();
+  } catch (error) {
+    stopRecording(String(error));
+  }
+}
+
+changeEl.addEventListener("click", () => {
+  if (recording) {
+    stopRecording();
+    return;
+  }
+  recording = true;
+  shortcutMessage = "";
+  renderShortcut();
+});
+
+document.addEventListener("keydown", recordKey, true);
+window.addEventListener("blur", () => stopRecording());
+
 async function load() {
-  const data = await invoke("get_data");
+  const [data, info] = await Promise.all([invoke("get_data"), invoke("get_shortcut")]);
   notes = data.notes;
   color = data.color || COLORS[0];
+  shortcut = info;
   renderColors();
   renderNotes();
+  renderShortcut();
 }
 
 form.addEventListener("submit", async (event) => {

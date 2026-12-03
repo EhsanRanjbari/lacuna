@@ -3,6 +3,7 @@
 use std::{
     fs,
     path::PathBuf,
+    str::FromStr,
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -14,10 +15,13 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 const EDGE_MARGIN: f64 = 8.0;
 const HIDDEN_ARG: &str = "--hidden";
+const DEFAULT_SHORTCUT: &str = "Control+Alt+KeyN";
+const KEY_NOT_USABLE: &str = "This key cannot be used. Try a different key.";
+const NOT_AVAILABLE: &str = "This combination is not available. Another program or Windows uses it.";
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Note {
@@ -32,6 +36,37 @@ struct Note {
 struct Data {
     notes: Vec<Note>,
     color: String,
+    // Modifiers and a key code, for example "Control+Alt+KeyN". Empty means the default.
+    shortcut: String,
+}
+
+impl Data {
+    fn shortcut(&self) -> &str {
+        if self.shortcut.is_empty() {
+            DEFAULT_SHORTCUT
+        } else {
+            &self.shortcut
+        }
+    }
+}
+
+// The registered shortcut, or the reason why none is registered.
+struct Hotkey(Mutex<Result<Shortcut, String>>);
+
+#[derive(Serialize)]
+struct ShortcutInfo {
+    shortcut: String,
+    error: Option<String>,
+}
+
+fn parse_shortcut(text: &str) -> Result<Shortcut, String> {
+    Shortcut::from_str(text).map_err(|_| KEY_NOT_USABLE.to_string())
+}
+
+fn register_shortcut(app: &AppHandle, shortcut: Shortcut) -> Result<(), String> {
+    app.global_shortcut()
+        .register(shortcut)
+        .map_err(|_| NOT_AVAILABLE.to_string())
 }
 
 struct Store {
@@ -107,6 +142,40 @@ fn set_color(app: AppHandle, store: State<Store>, color: String) -> Result<(), S
 }
 
 #[tauri::command]
+fn get_shortcut(store: State<Store>, hotkey: State<Hotkey>) -> ShortcutInfo {
+    let shortcut = store.data.lock().unwrap().shortcut().to_string();
+    let error = hotkey.0.lock().unwrap().clone().err();
+    ShortcutInfo { shortcut, error }
+}
+
+#[tauri::command]
+fn set_shortcut(
+    app: AppHandle,
+    store: State<Store>,
+    hotkey: State<Hotkey>,
+    shortcut: String,
+) -> Result<(), String> {
+    let new = parse_shortcut(&shortcut)?;
+    let mut active = hotkey.0.lock().unwrap();
+    let old = active.clone().ok();
+    if old != Some(new) {
+        register_shortcut(&app, new)?;
+    }
+    if let Err(error) = store.update(&app, |data| data.shortcut = shortcut) {
+        if old != Some(new) {
+            let _ = app.global_shortcut().unregister(new);
+        }
+        return Err(error);
+    }
+    // If this fails, the old shortcut also stays active. The handler accepts the two.
+    if let Some(old) = old.filter(|old| *old != new) {
+        let _ = app.global_shortcut().unregister(old);
+    }
+    *active = Ok(new);
+    Ok(())
+}
+
+#[tauri::command]
 fn hide_panel(app: AppHandle) {
     if let Some(panel) = app.get_webview_window("panel") {
         let _ = panel.hide();
@@ -155,6 +224,10 @@ fn toggle_panel(app: &AppHandle) {
 
 fn main() {
     tauri::Builder::default()
+        // Two instances would each write their own copy of the notes file.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app);
+        }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec![HIDDEN_ARG]),
@@ -177,14 +250,16 @@ fn main() {
                 Ok(json) => serde_json::from_str(&json)?,
                 Err(_) => Data::default(),
             };
+            let hotkey = parse_shortcut(data.shortcut()).and_then(|shortcut| {
+                register_shortcut(app.handle(), shortcut)?;
+                Ok(shortcut)
+            });
+            let no_shortcut = hotkey.is_err();
+            app.manage(Hotkey(Mutex::new(hotkey)));
             app.manage(Store {
                 path,
                 data: Mutex::new(data),
             });
-
-            // Change the key combination here.
-            let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyN);
-            app.global_shortcut().register(shortcut)?;
 
             let notes_item = MenuItem::with_id(app, "notes", "Notes", true, None::<&str>)?;
             let autostart_item = CheckMenuItem::with_id(
@@ -230,7 +305,8 @@ fn main() {
                 })
                 .build(app)?;
 
-            if !std::env::args().any(|arg| arg == HIDDEN_ARG) {
+            // Without a shortcut, the window is the only way to set one.
+            if no_shortcut || !std::env::args().any(|arg| arg == HIDDEN_ARG) {
                 show_main(app.handle());
             }
             Ok(())
@@ -251,8 +327,47 @@ fn main() {
             delete_note,
             update_note,
             set_color,
+            get_shortcut,
+            set_shortcut,
             hide_panel
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lacuna");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The notes window sends these forms. Each one must be a valid shortcut.
+    #[test]
+    fn parses_the_combinations_from_the_window() {
+        for text in [
+            DEFAULT_SHORTCUT,
+            "Control+Shift+KeyJ",
+            "Alt+Digit1",
+            "Super+Shift+KeyZ",
+            "Control+Alt+Shift+Super+F5",
+            "F13",
+            "F24",
+            "Control+Space",
+            "Alt+ArrowUp",
+            "Control+Numpad1",
+            "Control+Backquote",
+        ] {
+            assert!(parse_shortcut(text).is_ok(), "{text}");
+        }
+    }
+
+    #[test]
+    fn rejects_text_that_is_not_a_combination() {
+        for text in ["", "bogus", "Control+Alt", "Control+IntlBackslash"] {
+            assert_eq!(parse_shortcut(text), Err(KEY_NOT_USABLE.to_string()), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_empty_stored_shortcut_means_the_default() {
+        assert_eq!(Data::default().shortcut(), DEFAULT_SHORTCUT);
+    }
 }
