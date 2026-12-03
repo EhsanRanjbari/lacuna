@@ -1,5 +1,7 @@
 # Lacuna
 
+[![CI](https://github.com/EhsanRanjbari/lacuna/actions/workflows/ci.yml/badge.svg)](https://github.com/EhsanRanjbari/lacuna/actions/workflows/ci.yml)
+
 Quick notes at the pointer. A shortcut shows a small panel, you write the note, and `Enter` saves it.
 
 ## Structure
