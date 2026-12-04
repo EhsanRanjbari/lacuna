@@ -4,6 +4,7 @@
   --edge: rgba(255, 255, 255, 0.65);
   --sheen: rgba(255, 255, 255, 0.35);
   --text: #17171a;
+  --muted: rgba(23, 23, 26, 0.6);
   --placeholder: rgba(23, 23, 26, 0.55);
   color-scheme: light dark;
 }
@@ -14,6 +15,7 @@
     --edge: rgba(255, 255, 255, 0.2);
     --sheen: rgba(255, 255, 255, 0.14);
     --text: #f2f2f5;
+    --muted: rgba(242, 242, 245, 0.65);
     --placeholder: rgba(242, 242, 245, 0.55);
   }
 }
@@ -46,6 +48,20 @@ body {
   transition: background 0.15s;
 }
 
+/* The text box and the bar. The height is the height of the small panel (140px) minus its padding,
+   so that this part does not change when the panel grows for the list. */
+.compose {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  height: 120px;
+}
+
+/* The list is above the text box when the panel has no room to grow downward. */
+.panel.list-above {
+  flex-direction: column-reverse;
+}
+
 textarea {
   flex: 1;
   display: block;
@@ -71,9 +87,30 @@ textarea::placeholder {
   margin-top: 9px;
 }
 
+.tools,
 #colors {
   display: flex;
+  align-items: center;
   gap: 8px;
+}
+
+#list {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+#list:hover,
+#list:focus-visible,
+#list[aria-expanded="true"] {
+  opacity: 1;
 }
 
 .dot {
@@ -99,4 +136,56 @@ textarea::placeholder {
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+}
+
+#notes {
+  flex: 1;
+  min-height: 0;
+  margin: 10px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, currentColor 35%, transparent) transparent;
+}
+
+.panel.list-above #notes {
+  margin: 0 0 10px;
+}
+
+#notes[hidden] {
+  display: none;
+}
+
+/* The notes come from notes-list.css. These rules make them smaller for the panel. */
+.note {
+  margin-bottom: 6px;
+  padding: 7px 50px 6px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--c) 45%, transparent);
+}
+
+.note:last-child {
+  margin-bottom: 0;
+}
+
+.note time {
+  margin-top: 3px;
+}
+
+.note.editing {
+  padding-right: 9px;
+}
+
+/* The editor and its two buttons must stay in the view of the list. */
+.note .edit {
+  max-height: calc(6lh + 20px);
+}
+
+.empty {
+  display: block;
+  padding: 8px 0;
+  font-size: 11px;
+  text-align: center;
+  opacity: 0.7;
 }
