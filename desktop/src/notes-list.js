@@ -94,8 +94,15 @@ function createNotesList(listEl, { invoke, onRender, onDone = () => {} }) {
         del.textContent = "×";
         del.title = "Delete";
         del.addEventListener("click", async () => {
-          await invoke("delete_note", { id: note.id });
-          onDone();
+          try {
+            await invoke("delete_note", { id: note.id });
+          } catch (error) {
+            del.title = `The note was not deleted: ${error}`;
+            return;
+          }
+          // An edit of a different note stays open, so the caret goes back to it.
+          if (editing) focusEditor();
+          else onDone();
         });
 
         li.append(p, time, edit, del);

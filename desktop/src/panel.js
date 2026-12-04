@@ -55,6 +55,8 @@ async function setListOpen(open) {
   if (open) {
     const data = await invoke("get_data");
     if (!listOpen) return;
+    // An edit that could not close with the list, because its save was in progress, must not come back.
+    list.cancelEdit();
     list.setNotes(data.notes);
   } else {
     list.cancelEdit();
@@ -122,7 +124,7 @@ document.addEventListener("keydown", (event) => {
     // A key that is held must not close the list and then discard the text.
     if (event.repeat) return;
     // From inside to outside: an open edit, then the list, then the panel.
-    if (list.isEditing()) {
+    if (listOpen && list.isEditing()) {
       list.cancelEdit();
       text.focus();
       return;
