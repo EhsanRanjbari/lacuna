@@ -7,10 +7,16 @@ The Chrome extension in `chrome/` is not part of the releases.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
 ### Added
 
 - Export of all notes as a Markdown file or a text file, with the small icon at the top left of the notes window.
 - A list of all notes in the floating panel, with the small list icon next to the color dots. The notes can be edited and deleted there.
+
+### Fixed
+
+- A delete that fails now shows the error on the delete button. Before, nothing showed.
 
 ## [0.1.0] - 2026-12-03
 
@@ -26,4 +32,5 @@ The first release, for Windows.
 - An icon in the notification area with a menu, which includes "Start with Windows".
 - A guard that lets only one copy of the program run.
 
+[0.2.0]: https://github.com/EhsanRanjbari/lacuna/releases/tag/v0.2.0
 [0.1.0]: https://github.com/EhsanRanjbari/lacuna/releases/tag/v0.1.0
