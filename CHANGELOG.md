@@ -7,15 +7,12 @@ The Chrome extension in `chrome/` is not part of the releases.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 
 - An orange note color, between amber and red.
 - A search field in the notes window. It shows only the notes that contain all words of the search.
-
-## [0.2.0] - 2026-12-04
-
-### Added
-
 - Export of all notes as a Markdown file or a text file, with the small icon at the top left of the notes window.
 - A list of all notes in the floating panel, with the small list icon next to the color dots. The notes can be edited and deleted there.
 
