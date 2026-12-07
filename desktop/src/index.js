@@ -5,6 +5,7 @@ const form = document.getElementById("form");
 const text = document.getElementById("text");
 const colorsEl = document.getElementById("colors");
 const notesEl = document.getElementById("notes");
+const searchEl = document.getElementById("search");
 const emptyEl = document.getElementById("empty");
 const countEl = document.getElementById("count");
 const exportEl = document.getElementById("export");
@@ -48,11 +49,46 @@ function renderColors() {
 // The list of notes with edit and delete. The floating panel uses the same code.
 const list = createNotesList(notesEl, {
   invoke,
+  // `shown` is the list after the search. `notes` has all notes.
   onRender(shown) {
+    const searching = searchEl.value.trim() !== "";
+    emptyEl.textContent = notes.length === 0 ? "No notes yet." : "No notes match.";
     emptyEl.hidden = shown.length > 0;
-    exportEl.hidden = shown.length === 0;
-    countEl.textContent = shown.length ? String(shown.length) : "";
+    exportEl.hidden = notes.length === 0;
+    if (notes.length === 0) countEl.textContent = "";
+    else if (searching) countEl.textContent = `${shown.length}/${notes.length}`;
+    else countEl.textContent = String(notes.length);
   },
+  // An edit that closes with no data change must also apply the search again.
+  onDone: showNotes,
+});
+
+// Gives the list the notes that the search finds. All changes of the notes or the search come here.
+function showNotes() {
+  if (notes.length === 0) searchEl.value = "";
+  searchEl.hidden = notes.length === 0;
+  list.setNotes(notesToShow(notes, searchEl.value, list.editingId()));
+}
+
+searchEl.addEventListener("input", showNotes);
+
+searchEl.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && searchEl.value !== "") {
+    event.preventDefault();
+    searchEl.value = "";
+    showNotes();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  // keyToken gives the key by its position for letters, so this works with all keyboard layouts.
+  const findKey = event.ctrlKey && !event.altKey && !event.shiftKey && keyToken(event) === "KeyF";
+  if (!findKey) return;
+  // The search of this window replaces the find bar of the web view.
+  event.preventDefault();
+  if (searchEl.hidden) return;
+  searchEl.focus();
+  searchEl.select();
 });
 
 function showExportState(icon, label, failed) {
@@ -170,7 +206,7 @@ async function load() {
   color = data.color || COLORS[0];
   shortcut = info;
   renderColors();
-  list.setNotes(notes);
+  showNotes();
   renderShortcut();
 }
 
@@ -182,6 +218,9 @@ form.addEventListener("submit", async (event) => {
   await invoke("add_note", { text: value, color });
   text.value = "";
   text.focus();
+  // The new note must be visible, also when it does not match the search.
+  searchEl.value = "";
+  showNotes();
   // The note is saved. A failure here loses only the color change.
   await invoke("set_color", { color: next }).catch(() => {});
 });

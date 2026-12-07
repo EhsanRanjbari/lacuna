@@ -7,6 +7,11 @@ The Chrome extension in `chrome/` is not part of the releases.
 
 ## [Unreleased]
 
+### Added
+
+- An orange note color, between amber and red.
+- A search field in the notes window. It shows only the notes that contain all words of the search.
+
 ## [0.2.0] - 2026-12-04
 
 ### Added
