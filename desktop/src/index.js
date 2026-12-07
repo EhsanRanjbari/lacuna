@@ -253,9 +253,12 @@ function opencodeFields(enabled) {
   };
 }
 
-// A press on the button must not move the focus out of a field. If it did, the field would
-// save first, and the click would then read the new state and change it back.
-opencodeToggleEl.addEventListener("mousedown", (event) => event.preventDefault());
+// A press on the button must not move the focus out of one of the two fields. If it did, the
+// field would save first, and the click would then read the new state and change it back.
+// The focus of other elements moves as usual, for example to stop the shortcut record mode.
+opencodeToggleEl.addEventListener("mousedown", (event) => {
+  if (opencodeFieldsEl.contains(document.activeElement)) event.preventDefault();
+});
 
 opencodeToggleEl.addEventListener("click", async () => {
   if (opencode.enabled) {
@@ -271,9 +274,11 @@ opencodeToggleEl.addEventListener("click", async () => {
 });
 
 for (const field of [opencodeFolderEl, opencodeModelEl]) {
-  field.addEventListener("change", () =>
-    saveOpencode(opencodeFields(opencode.enabled || opencodeSetup))
-  );
+  field.addEventListener("change", () => {
+    // "Turn off" hides the fields, and a hidden field loses the focus. That must not save.
+    if (opencodeFieldsEl.hidden) return;
+    saveOpencode(opencodeFields(opencode.enabled || opencodeSetup));
+  });
   field.addEventListener("keydown", (event) => {
     if (event.key === "Enter") field.blur();
   });
