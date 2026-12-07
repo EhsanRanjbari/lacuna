@@ -8,6 +8,7 @@ use std::{
     io::Read,
     os::windows::process::CommandExt,
     process::{Command, Stdio},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -134,6 +135,16 @@ fn read_service_file() -> Result<String, String> {
         .spawn()
         .map_err(|_| "WSL is not available.".to_string())?;
 
+    // Read the output on a second thread, so that the read also has a time limit.
+    let (sender, receiver) = mpsc::channel();
+    if let Some(mut stdout) = child.stdout.take() {
+        thread::spawn(move || {
+            let mut text = String::new();
+            let _ = stdout.read_to_string(&mut text);
+            let _ = sender.send(text);
+        });
+    }
+
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -149,17 +160,17 @@ fn read_service_file() -> Result<String, String> {
     if !status.success() {
         return Err("OpenCode is not running in WSL.".into());
     }
-    // The file is small, so the full text is in the pipe after the process ends.
-    let mut text = String::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        let _ = stdout.read_to_string(&mut text);
-    }
-    Ok(text)
+    receiver
+        .recv_timeout(WSL_LIMIT)
+        .map_err(|_| "WSL did not answer.".to_string())
 }
 
+const NO_ANSWER: &str = "OpenCode did not answer.";
+
+// The error itself is not used in the text: it can contain the address.
 fn request_error(error: reqwest::Error) -> String {
     if error.is_timeout() {
-        "OpenCode did not answer.".into()
+        NO_ANSWER.into()
     } else {
         "OpenCode is not running.".into()
     }
@@ -219,6 +230,13 @@ pub async fn send(settings: &Settings, text: &str) -> Result<String, String> {
     )
     .await
     {
+        // After a time limit, it is not known if OpenCode got the prompt. The session stays,
+        // and the user must look before a second send starts a second agent.
+        if error == NO_ANSWER {
+            return Err(format!(
+                "{NO_ANSWER} Look in OpenCode before you send again."
+            ));
+        }
         // Do not leave an empty session for each try that fails.
         let url = format!("{}/api/session/{id}", service.url.trim_end_matches('/'));
         let _ = client

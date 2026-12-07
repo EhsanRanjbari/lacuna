@@ -208,7 +208,8 @@ document.addEventListener("keydown", (event) => {
   // Ctrl+O changes the mode. keyCode 79 is the key O on all keyboard layouts.
   if (event.ctrlKey && !event.altKey && !event.shiftKey && event.keyCode === 79) {
     event.preventDefault();
-    if (!event.repeat) setAgentMode(!agentMode);
+    // During an edit of a note in the list, the key does nothing, so that the edit is not lost.
+    if (!event.repeat && !(listOpen && list.isEditing())) setAgentMode(!agentMode);
     return;
   }
   if (event.key === "Escape") {
