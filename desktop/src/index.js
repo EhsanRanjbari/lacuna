@@ -12,6 +12,12 @@ const exportEl = document.getElementById("export");
 const keysEl = document.getElementById("keys");
 const changeEl = document.getElementById("change");
 const shortcutMessageEl = document.getElementById("shortcut-message");
+const opencodeStateEl = document.getElementById("opencode-state");
+const opencodeToggleEl = document.getElementById("opencode-toggle");
+const opencodeFieldsEl = document.getElementById("opencode-fields");
+const opencodeFolderEl = document.getElementById("opencode-folder");
+const opencodeModelEl = document.getElementById("opencode-model");
+const opencodeMessageEl = document.getElementById("opencode-message");
 
 const EXPORT_ICON =
   '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8"/><path d="M4.5 6.5L8 10l3.5-3.5"/><path d="M2.5 11v2.5h11V11"/></svg>';
@@ -28,6 +34,11 @@ let exportTimer = 0;
 let shortcut = { shortcut: "", error: null };
 let recording = false;
 let shortcutMessage = "";
+// The OpenCode settings from the backend: { enabled, folder, model }.
+let opencode = { enabled: false, folder: "", model: "" };
+// The user clicked "Turn on", but the folder is not valid yet. The fields show for the setup.
+let opencodeSetup = false;
+let opencodeMessage = "";
 
 function renderColors() {
   colorsEl.replaceChildren(
@@ -200,14 +211,66 @@ document.addEventListener("keydown", recordKey, true);
 changeEl.addEventListener("blur", () => stopRecording());
 window.addEventListener("blur", () => stopRecording());
 
+function renderOpencode() {
+  opencodeStateEl.textContent = opencode.enabled ? "On" : "Off";
+  opencodeToggleEl.textContent = opencode.enabled ? "Turn off" : "Turn on";
+  opencodeFieldsEl.hidden = !opencode.enabled && !opencodeSetup;
+  // A field that the user is typing in must not change.
+  if (document.activeElement !== opencodeFolderEl) opencodeFolderEl.value = opencode.folder;
+  if (document.activeElement !== opencodeModelEl) opencodeModelEl.value = opencode.model;
+  opencodeMessageEl.textContent = opencodeMessage;
+  opencodeMessageEl.hidden = !opencodeMessage;
+}
+
+// Stores the values of the two fields. Returns true when the backend accepted them.
+async function saveOpencode(enabled) {
+  const next = {
+    enabled,
+    folder: opencodeFolderEl.value.trim(),
+    model: opencodeModelEl.value.trim(),
+  };
+  try {
+    await invoke("set_opencode_settings", next);
+    opencode = next;
+    opencodeMessage = "";
+    if (enabled) opencodeSetup = false;
+    renderOpencode();
+    return true;
+  } catch (error) {
+    opencodeMessage = String(error);
+    renderOpencode();
+    return false;
+  }
+}
+
+opencodeToggleEl.addEventListener("click", async () => {
+  if (opencode.enabled) {
+    opencodeSetup = false;
+    await saveOpencode(false);
+    return;
+  }
+  // The feature needs a folder. Show the fields, and turn it on when the folder is valid.
+  opencodeSetup = true;
+  if (!(await saveOpencode(true))) opencodeFolderEl.focus();
+});
+
+for (const field of [opencodeFolderEl, opencodeModelEl]) {
+  field.addEventListener("change", () => saveOpencode(opencode.enabled || opencodeSetup));
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") field.blur();
+  });
+}
+
 async function load() {
   const [data, info] = await Promise.all([invoke("get_data"), invoke("get_shortcut")]);
   notes = data.notes;
   color = data.color || COLORS[0];
   shortcut = info;
+  opencode = data.opencode;
   renderColors();
   showNotes();
   renderShortcut();
+  renderOpencode();
 }
 
 form.addEventListener("submit", async (event) => {

@@ -94,7 +94,8 @@ textarea::placeholder {
   gap: 8px;
 }
 
-#list {
+#list,
+#mode {
   display: grid;
   place-items: center;
   width: 18px;
@@ -109,8 +110,49 @@ textarea::placeholder {
 
 #list:hover,
 #list:focus-visible,
-#list[aria-expanded="true"] {
+#list[aria-expanded="true"],
+#mode:hover,
+#mode:focus-visible,
+#mode[aria-pressed="true"] {
   opacity: 1;
+}
+
+/* The display values above must not show a hidden element. */
+#colors[hidden],
+#list[hidden],
+#mode[hidden] {
+  display: none;
+}
+
+/* The OpenCode mode has a neutral tint, so that it does not look like a note. */
+.panel.agent {
+  background:
+    linear-gradient(160deg, var(--sheen), transparent 50%),
+    color-mix(in srgb, #4b5263 55%, transparent);
+}
+
+.tools {
+  min-width: 0;
+}
+
+#mode-label {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+
+#mode-label.failed {
+  color: #e5484d;
+  font-weight: 600;
+  opacity: 1;
+}
+
+#save:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .dot {
@@ -128,6 +170,7 @@ textarea::placeholder {
 }
 
 #save {
+  flex: none;
   padding: 5px 13px;
   border: 1px solid var(--edge);
   border-radius: 8px;
