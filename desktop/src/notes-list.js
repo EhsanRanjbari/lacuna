@@ -185,5 +185,6 @@ function createNotesList(listEl, { invoke, onRender, onDone = () => {} }) {
     },
     cancelEdit,
     isEditing: () => editing !== null,
+    editingId: () => (editing ? editing.id : null),
   };
 }

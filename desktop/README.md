@@ -10,6 +10,7 @@ A small note program. A system-wide shortcut shows a note panel at the pointer.
 - The list icon next to the color dots shows all notes in the panel, with the same edit and delete icons as in the list of notes. A second click or `Esc` closes the list. An edit that is open is discarded when the list or the panel closes.
 - After each saved note, the selected color moves to the next one. A click on a color dot sets the color for the next note only.
 - In the list of notes, the pencil icon on a note lets you change its text. `Enter` saves, `Shift+Enter` makes a new line, `Esc` cancels.
+- The search field above the list of notes shows only the notes that contain all words that you write. `Ctrl+F` goes to the field, and `Esc` clears it. The export always has all notes.
 - The small icon at the top left of the list of notes exports all notes into one file. In the "Save as" window, select the file type Markdown (`.md`) or Text (`.txt`).
 - The icon in the notification area opens the list of notes. A right-click shows the menu.
 - The notes are in `%APPDATA%\io.github.ehsanranjbari.lacuna\notes.json`.
