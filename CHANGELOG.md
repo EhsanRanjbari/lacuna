@@ -7,6 +7,10 @@ The Chrome extension in `chrome/` is not part of the releases.
 
 ## [Unreleased]
 
+### Added
+
+- An orange note color, between amber and red.
+
 ## [0.2.0] - 2026-12-04
 
 ### Added
