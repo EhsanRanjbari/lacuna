@@ -9,3 +9,12 @@ function filterNotes(notes, query) {
     return words.every((word) => text.includes(word));
   });
 }
+
+// The notes for the list: the notes that the search finds, and the note in edit mode.
+// The note in edit mode stays in the list, so that the search cannot discard the edit.
+function notesToShow(notes, query, editingId) {
+  const shown = filterNotes(notes, query);
+  if (editingId === null || shown.some((note) => note.id === editingId)) return shown;
+  const editing = notes.find((note) => note.id === editingId);
+  return editing ? [...shown, editing] : shown;
+}

@@ -67,14 +67,7 @@ const list = createNotesList(notesEl, {
 function showNotes() {
   if (notes.length === 0) searchEl.value = "";
   searchEl.hidden = notes.length === 0;
-  let shown = filterNotes(notes, searchEl.value);
-  // A note in edit mode stays in the list, so that the search cannot discard the edit.
-  const editingId = list.editingId();
-  if (editingId !== null && !shown.some((note) => note.id === editingId)) {
-    const note = notes.find((n) => n.id === editingId);
-    if (note) shown = [...shown, note];
-  }
-  list.setNotes(shown);
+  list.setNotes(notesToShow(notes, searchEl.value, list.editingId()));
 }
 
 searchEl.addEventListener("input", showNotes);
@@ -88,10 +81,12 @@ searchEl.addEventListener("keydown", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  const findKey = event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f";
-  if (!findKey || searchEl.hidden) return;
+  // keyToken gives the key by its position for letters, so this works with all keyboard layouts.
+  const findKey = event.ctrlKey && !event.altKey && !event.shiftKey && keyToken(event) === "KeyF";
+  if (!findKey) return;
   // The search of this window replaces the find bar of the web view.
   event.preventDefault();
+  if (searchEl.hidden) return;
   searchEl.focus();
   searchEl.select();
 });
@@ -225,6 +220,7 @@ form.addEventListener("submit", async (event) => {
   text.focus();
   // The new note must be visible, also when it does not match the search.
   searchEl.value = "";
+  showNotes();
   // The note is saved. A failure here loses only the color change.
   await invoke("set_color", { color: next }).catch(() => {});
 });
