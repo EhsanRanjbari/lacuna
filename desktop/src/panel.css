@@ -345,3 +345,31 @@ textarea::placeholder {
   margin-top: 4px;
   opacity: 0.75;
 }
+
+.chat-notice .answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 2px;
+}
+
+.chat-notice .answers button {
+  padding: 3px 9px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chat-notice .answers .primary {
+  border-color: #f5b83d;
+  font-weight: 600;
+}
+
+.chat-notice .answers button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}

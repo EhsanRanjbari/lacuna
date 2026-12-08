@@ -59,19 +59,76 @@ let chatShown = "";
 // The ids of the permission requests that the conversation showed at the last render.
 let noticed = [];
 
-// The agent, or one of its subagents, waits for a permission of the user.
-function waiting() {
-  return chat.permissions.length > 0;
+// The requests that the user answered from the panel. OpenCode needs a moment to take them
+// out of its list, and a read that was in progress can still have them.
+const answered = new Set();
+// The requests with an answer on its way.
+const replying = new Set();
+// The answer buttons do not work until this time. A request can show, or move, at the place
+// where the user clicks for a different reason.
+const BUTTON_LOCK_MS = 500;
+let lockedUntil = 0;
+let lockTimer = 0;
+
+// The permission requests that wait for an answer of the user.
+function openRequests() {
+  return chat.permissions.filter((request) => !answered.has(request.id));
 }
 
-// The text of the permission requests. The user answers them in OpenCode.
+// The agent, or one of its subagents, waits for a permission of the user.
+function waiting() {
+  return openRequests().length > 0;
+}
+
+function buttonsLocked() {
+  return Date.now() < lockedUntil;
+}
+
+// Sends the answer of the user to OpenCode: "once", "always" or "reject".
+async function replyPermission(id, decision) {
+  if (buttonsLocked() || replying.has(id) || !sessionId) return;
+  const session = sessionId;
+  replying.add(id);
+  agentError = "";
+  renderChat();
+  renderMode();
+  try {
+    await invoke("reply_to_opencode_permission", { session, request: id, decision });
+    // The user started a new session during the reply. The result is not for this state.
+    if (session !== sessionId) return;
+    answered.add(id);
+    // The agent continues now, so the conversation is read again.
+    working = true;
+    startPoll();
+  } catch (error) {
+    if (session === sessionId) agentError = String(error);
+  } finally {
+    replying.delete(id);
+    renderChat();
+    renderMode();
+    // A button that is not active loses the focus. The next key must go to the text box.
+    text.focus();
+  }
+}
+
+function answerButton(request, label, decision, primary) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  if (primary) button.className = "primary";
+  button.disabled = buttonsLocked() || replying.has(request.id);
+  button.addEventListener("click", () => replyPermission(request.id, decision));
+  return button;
+}
+
+// The permission requests with their answer buttons.
 function permissionNotice() {
   const notice = document.createElement("div");
   notice.className = "chat-notice";
   const title = document.createElement("strong");
   title.textContent = "Permission required";
   notice.append(title);
-  for (const request of chat.permissions) {
+  for (const request of openRequests()) {
     const head = document.createElement("div");
     head.textContent = request.agent ? `${request.action} (${request.agent}):` : `${request.action}:`;
     notice.append(head);
@@ -87,11 +144,30 @@ function permissionNotice() {
       more.textContent = `- and ${request.more} more`;
       notice.append(more);
     }
+
+    const answers = document.createElement("div");
+    answers.className = "answers";
+    if (request.complete) {
+      answers.append(
+        answerButton(request, "Allow once", "once", true),
+        answerButton(request, "Always allow", "always", false)
+      );
+    }
+    answers.append(answerButton(request, "Reject", "reject", false));
+    notice.append(answers);
+
+    const hint = document.createElement("div");
+    hint.className = "hint";
+    if (replying.has(request.id)) {
+      hint.textContent = "Sending…";
+    } else if (!request.complete) {
+      // The user must not permit a command that the panel shows only in part.
+      hint.textContent = "Too long to show in full. Reject it here, or answer in OpenCode.";
+    } else if (request.save.length > 0) {
+      hint.textContent = `Always allow stores for this project: ${request.save.join(", ")}`;
+    }
+    if (hint.textContent) notice.append(hint);
   }
-  const hint = document.createElement("div");
-  hint.className = "hint";
-  hint.textContent = "Answer in OpenCode.";
-  notice.append(hint);
   return notice;
 }
 
@@ -197,13 +273,28 @@ function renderChat(toBottom = false) {
   const atBottom = chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 8;
   const shown = [...chat.messages, ...pendingPrompts];
   // Without a change, the elements stay, so that a text selection of the user stays also.
-  const content = JSON.stringify([shown, working, chat.activity, chat.permissions]);
+  const open = openRequests();
+  const requests = open.map((request) => request.id);
   // A new permission request must be seen, so the view goes to it.
-  const requests = chat.permissions.map((request) => request.id);
-  if (requests.some((id) => !noticed.includes(id))) toBottom = true;
+  const newRequest = requests.some((id) => !noticed.includes(id));
+  if (newRequest) toBottom = true;
+  // When the requests change, the buttons can be at a new place. They are locked for a moment.
+  if (requests.length > 0 && requests.join() !== noticed.join()) {
+    lockedUntil = Date.now() + BUTTON_LOCK_MS;
+    clearTimeout(lockTimer);
+    lockTimer = setTimeout(() => renderChat(), BUTTON_LOCK_MS + 20);
+  }
   noticed = requests;
+  const content = JSON.stringify([
+    shown,
+    working,
+    chat.activity,
+    open,
+    [...replying],
+    buttonsLocked(),
+  ]);
   if (content === chatShown) {
-    if (toBottom) chatEl.scrollTop = chatEl.scrollHeight;
+    if (toBottom) scrollChat(newRequest);
     return;
   }
   chatShown = content;
@@ -223,7 +314,20 @@ function renderChat(toBottom = false) {
     status.textContent = chat.activity ? `Working… (${chat.activity})` : "Working…";
     chatEl.append(status);
   }
-  if (toBottom || atBottom) chatEl.scrollTop = chatEl.scrollHeight;
+  if (toBottom || atBottom) scrollChat(newRequest);
+}
+
+// Moves the view to the end of the conversation. For a new permission request that is taller
+// than the view, it moves to the start of the request: the user must see the first command
+// before the answer buttons, which are at the end.
+function scrollChat(newRequest) {
+  const notice = chatEl.querySelector(".chat-notice");
+  if (newRequest && notice && notice.offsetHeight > chatEl.clientHeight) {
+    const top = notice.getBoundingClientRect().top - chatEl.getBoundingClientRect().top;
+    chatEl.scrollTop += top;
+  } else {
+    chatEl.scrollTop = chatEl.scrollHeight;
+  }
 }
 
 function stopPoll() {
@@ -243,6 +347,10 @@ async function pollOnce() {
     // A subagent worked or a request waited at the last read.
     const busyBefore = chat.subagents || chat.permissions.length > 0;
     chat = next;
+    // An answered request that OpenCode took out of its list can be forgotten.
+    for (const id of answered) {
+      if (!next.permissions.some((request) => request.id === id)) answered.delete(id);
+    }
     pendingPrompts = pendingPrompts.filter(
       (prompt) => !next.messages.some((message) => message.id === prompt.id)
     );
@@ -304,7 +412,11 @@ function showChat() {
   idleAtSend = "";
   sentAt = 0;
   ranSinceSend = false;
-  setView("chat").then(() => renderChat(true));
+  setView("chat").then(() => {
+    // A request that shows again is new for the user, so the buttons are locked again.
+    noticed = [];
+    renderChat(true);
+  });
   startPoll();
 }
 
@@ -315,6 +427,7 @@ function newSession() {
   sessionId = null;
   chat = EMPTY_CHAT;
   pendingPrompts = [];
+  answered.clear();
   working = false;
   agentError = "";
   setView("none");
