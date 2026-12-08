@@ -183,6 +183,13 @@ textarea::placeholder {
   opacity: 0.75;
 }
 
+/* The agent waits for the user. This color is not the red of an error. */
+#mode-label.attention {
+  color: #f5b83d;
+  font-weight: 600;
+  opacity: 1;
+}
+
 #mode-label.failed {
   color: #e5484d;
   font-weight: 600;
@@ -310,4 +317,31 @@ textarea::placeholder {
 .chat-status {
   font-size: 11px;
   opacity: 0.7;
+}
+
+/* The agent waits for a permission of the user. */
+.chat-notice {
+  padding: 6px 9px;
+  border-left: 3px solid #f5b83d;
+  border-radius: 6px;
+  background: color-mix(in srgb, #f5b83d 14%, transparent);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.chat-notice strong {
+  display: block;
+  margin-bottom: 3px;
+  color: #f5b83d;
+}
+
+.chat-notice .resource {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.chat-notice .hint {
+  margin-top: 4px;
+  opacity: 0.75;
 }
