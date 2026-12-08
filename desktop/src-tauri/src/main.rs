@@ -24,7 +24,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 const EDGE_MARGIN: f64 = 8.0;
 // The size of the floating panel in logical pixels. tauri.conf.json has the small size also,
 // and panel.css has the small height minus the padding.
-const PANEL_WIDTH: f64 = 300.0;
+const PANEL_WIDTH: f64 = 340.0;
 const PANEL_HEIGHT: f64 = 140.0;
 const PANEL_LIST_HEIGHT: f64 = 420.0;
 const HIDDEN_ARG: &str = "--hidden";

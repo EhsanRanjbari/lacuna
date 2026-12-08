@@ -19,7 +19,7 @@ A small note program. A system-wide shortcut shows a note panel at the pointer.
 
 The floating panel can send a prompt to [OpenCode](https://opencode.ai), if OpenCode runs in WSL on the same computer. This function is off by default.
 
-To switch it on, open the list of notes and click **Turn on** in the row "OpenCode" at the bottom:
+To switch it on, open the list of notes and click **Turn on** in the row "OpenCode" at the bottom. A click on the word "OpenCode" shows and hides the two settings:
 
 - **Folder:** the folder in WSL in which each new session works, for example `/home/you/project`. It must exist.
 - **Model:** `provider/model`, or empty for the default model of OpenCode. OpenCode does not check this value when the session is made, so a wrong value shows only as an error in the session.

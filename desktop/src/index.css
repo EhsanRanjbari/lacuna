@@ -307,3 +307,28 @@ kbd {
   margin: 6px 0 0;
   color: var(--muted);
 }
+
+#opencode-label {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+#opencode-label:hover,
+#opencode-label:focus-visible {
+  color: var(--text);
+}
+
+/* A small arrow shows that the word opens and closes the fields. */
+#opencode-label::after {
+  content: "›";
+  display: inline-block;
+  margin-left: 5px;
+  transition: transform 0.12s;
+}
+
+#opencode-label[aria-expanded="true"]::after {
+  transform: rotate(90deg);
+}

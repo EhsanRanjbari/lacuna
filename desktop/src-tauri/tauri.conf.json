@@ -22,7 +22,7 @@
         "label": "panel",
         "title": "Lacuna",
         "url": "panel.html",
-        "width": 300,
+        "width": 340,
         "height": 140,
         "decorations": false,
         "transparent": true,

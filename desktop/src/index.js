@@ -12,6 +12,7 @@ const exportEl = document.getElementById("export");
 const keysEl = document.getElementById("keys");
 const changeEl = document.getElementById("change");
 const shortcutMessageEl = document.getElementById("shortcut-message");
+const opencodeLabelEl = document.getElementById("opencode-label");
 const opencodeStateEl = document.getElementById("opencode-state");
 const opencodeToggleEl = document.getElementById("opencode-toggle");
 const opencodeFieldsEl = document.getElementById("opencode-fields");
@@ -38,6 +39,8 @@ let shortcutMessage = "";
 let opencode = { enabled: false, folder: "", model: "" };
 // The user clicked "Turn on", but the folder is not valid yet. The fields show for the setup.
 let opencodeSetup = false;
+// The user opened the two fields with a click on the word "OpenCode".
+let opencodeOpen = false;
 let opencodeMessage = "";
 // The last save failed. The fields then keep the text of the user, not the stored values.
 let opencodeInvalid = false;
@@ -216,8 +219,10 @@ window.addEventListener("blur", () => stopRecording());
 function renderOpencode() {
   opencodeStateEl.textContent = opencode.enabled ? "On" : "Off";
   opencodeToggleEl.textContent = opencode.enabled ? "Turn off" : "Turn on";
-  const hidden = !opencode.enabled && !opencodeSetup;
+  // The fields show when the user opened them, during the setup, and for a value that was refused.
+  const hidden = !opencodeOpen && !opencodeSetup && !opencodeInvalid;
   opencodeFieldsEl.hidden = hidden;
+  opencodeLabelEl.setAttribute("aria-expanded", String(!hidden));
   // A field that the user is typing in, or that has a value that was refused, must not change.
   // A hidden field can still have the focus for a moment, but the user is not typing in it.
   const inUse = (field) => !hidden && document.activeElement === field;
@@ -236,7 +241,11 @@ async function saveOpencode(next) {
     opencode = next;
     opencodeMessage = "";
     opencodeInvalid = false;
-    if (next.enabled) opencodeSetup = false;
+    // After the setup, the fields stay open, so that the user can also give the model.
+    if (next.enabled && opencodeSetup) {
+      opencodeSetup = false;
+      opencodeOpen = true;
+    }
     renderOpencode();
     return true;
   } catch (error) {
@@ -246,6 +255,19 @@ async function saveOpencode(next) {
     return false;
   }
 }
+
+// A click on the word "OpenCode" opens and closes the two fields.
+opencodeLabelEl.addEventListener("click", () => {
+  const open = opencodeFieldsEl.hidden;
+  opencodeOpen = open;
+  if (!open) {
+    // A close also ends the setup and discards a value that was refused.
+    opencodeSetup = false;
+    opencodeInvalid = false;
+    opencodeMessage = "";
+  }
+  renderOpencode();
+});
 
 // The values of the two fields, as the user wrote them.
 function opencodeFields(enabled) {
@@ -268,12 +290,16 @@ opencodeToggleEl.addEventListener("click", async () => {
     // "Turn off" must always work, so it uses the stored values and not the text of the fields.
     opencodeSetup = false;
     opencodeInvalid = false;
+    opencodeOpen = false;
     await saveOpencode({ ...opencode, enabled: false });
     return;
   }
-  // The feature needs a folder. Show the fields, and turn it on when the folder is valid.
+  // The feature needs a folder. If it is refused, show the fields for the setup.
+  // The feature then goes on when the folder is valid.
+  if (await saveOpencode(opencodeFields(true))) return;
   opencodeSetup = true;
-  if (!(await saveOpencode(opencodeFields(true)))) opencodeFolderEl.focus();
+  renderOpencode();
+  opencodeFolderEl.focus();
 });
 
 for (const field of [opencodeFolderEl, opencodeModelEl]) {
