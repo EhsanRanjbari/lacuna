@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod opencode;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -12,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow,
+    WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_dialog::DialogExt;
@@ -21,7 +24,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 const EDGE_MARGIN: f64 = 8.0;
 // The size of the floating panel in logical pixels. tauri.conf.json has the small size also,
 // and panel.css has the small height minus the padding.
-const PANEL_WIDTH: f64 = 300.0;
+const PANEL_WIDTH: f64 = 340.0;
 const PANEL_HEIGHT: f64 = 140.0;
 const PANEL_LIST_HEIGHT: f64 = 420.0;
 const HIDDEN_ARG: &str = "--hidden";
@@ -45,6 +48,7 @@ struct Data {
     color: String,
     // Modifiers and a key code, for example "Control+Alt+KeyN". Empty means the default.
     shortcut: String,
+    opencode: opencode::Settings,
 }
 
 impl Data {
@@ -296,6 +300,39 @@ fn set_panel_list(app: AppHandle, list: State<PanelList>, open: bool) -> bool {
 }
 
 #[tauri::command]
+fn set_opencode_settings(
+    app: AppHandle,
+    store: State<Store>,
+    enabled: bool,
+    folder: String,
+    model: String,
+) -> Result<(), String> {
+    let settings = opencode::Settings {
+        enabled,
+        folder: folder.trim().to_string(),
+        model: model.trim().to_string(),
+    };
+    settings.validate()?;
+    store.update(&app, |data| data.opencode = settings)
+}
+
+// Sends the text to a new session of OpenCode. Returns the id of the session.
+#[tauri::command]
+async fn send_to_opencode(
+    window: WebviewWindow,
+    store: State<'_, Store>,
+    text: String,
+) -> Result<String, String> {
+    let settings = store.data.lock().unwrap().opencode.clone();
+    opencode::check_caller(window.label(), &settings)?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("There is no text to send.".into());
+    }
+    opencode::send(&settings, text).await
+}
+
+#[tauri::command]
 fn hide_panel(app: AppHandle) {
     if let Some(panel) = app.get_webview_window("panel") {
         let _ = panel.hide();
@@ -457,6 +494,8 @@ fn main() {
             set_shortcut,
             export_notes,
             set_panel_list,
+            set_opencode_settings,
+            send_to_opencode,
             hide_panel
         ])
         .run(tauri::generate_context!())

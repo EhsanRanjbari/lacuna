@@ -12,6 +12,13 @@ const exportEl = document.getElementById("export");
 const keysEl = document.getElementById("keys");
 const changeEl = document.getElementById("change");
 const shortcutMessageEl = document.getElementById("shortcut-message");
+const opencodeLabelEl = document.getElementById("opencode-label");
+const opencodeStateEl = document.getElementById("opencode-state");
+const opencodeToggleEl = document.getElementById("opencode-toggle");
+const opencodeFieldsEl = document.getElementById("opencode-fields");
+const opencodeFolderEl = document.getElementById("opencode-folder");
+const opencodeModelEl = document.getElementById("opencode-model");
+const opencodeMessageEl = document.getElementById("opencode-message");
 
 const EXPORT_ICON =
   '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8"/><path d="M4.5 6.5L8 10l3.5-3.5"/><path d="M2.5 11v2.5h11V11"/></svg>';
@@ -28,6 +35,20 @@ let exportTimer = 0;
 let shortcut = { shortcut: "", error: null };
 let recording = false;
 let shortcutMessage = "";
+// The OpenCode settings from the backend: { enabled, folder, model }.
+let opencode = { enabled: false, folder: "", model: "" };
+// The user clicked "Turn on", but the folder is not valid yet. The fields show for the setup.
+let opencodeSetup = false;
+// The user opened the two fields with a click on the word "OpenCode".
+let opencodeOpen = false;
+let opencodeMessage = "";
+// The last save failed. The fields then keep the text of the user, not the stored values.
+let opencodeInvalid = false;
+// The folder and the model of the save that was refused last.
+let opencodeRefused = null;
+// The number of times that the user closed the fields. A save that started before a close
+// must not open the fields again with its error.
+let opencodeCloses = 0;
 
 function renderColors() {
   colorsEl.replaceChildren(
@@ -200,14 +221,137 @@ document.addEventListener("keydown", recordKey, true);
 changeEl.addEventListener("blur", () => stopRecording());
 window.addEventListener("blur", () => stopRecording());
 
+function renderOpencode() {
+  opencodeStateEl.textContent = opencode.enabled ? "On" : "Off";
+  opencodeToggleEl.textContent = opencode.enabled ? "Turn off" : "Turn on";
+  // The fields show when the user opened them, during the setup, and for a value that was refused.
+  const hidden = !opencodeOpen && !opencodeSetup && !opencodeInvalid;
+  opencodeFieldsEl.hidden = hidden;
+  opencodeLabelEl.setAttribute("aria-expanded", String(!hidden));
+  // A field that the user is typing in, or that has a value that was refused, must not change.
+  // A hidden field can still have the focus for a moment, but the user is not typing in it.
+  const inUse = (field) => !hidden && document.activeElement === field;
+  if (!opencodeInvalid) {
+    if (!inUse(opencodeFolderEl)) opencodeFolderEl.value = opencode.folder;
+    if (!inUse(opencodeModelEl)) opencodeModelEl.value = opencode.model;
+  }
+  opencodeMessageEl.textContent = opencodeMessage;
+  opencodeMessageEl.hidden = !opencodeMessage;
+}
+
+// Stores the settings. Returns true when the backend accepted them.
+async function saveOpencode(next) {
+  const closes = opencodeCloses;
+  try {
+    await invoke("set_opencode_settings", next);
+    opencode = next;
+    opencodeMessage = "";
+    opencodeInvalid = false;
+    opencodeRefused = null;
+    // After the setup, the fields stay open, so that the user can also give the model.
+    if (next.enabled && opencodeSetup) {
+      opencodeSetup = false;
+      opencodeOpen = true;
+    }
+    renderOpencode();
+    return true;
+  } catch (error) {
+    if (closes !== opencodeCloses) return false;
+    opencodeMessage = String(error);
+    opencodeInvalid = true;
+    opencodeRefused = next;
+    renderOpencode();
+    return false;
+  }
+}
+
+// A press on one of the two buttons of the row must not move the focus out of one of the two
+// fields. If it did, the field would save first, and the click would then act on a state that
+// the user did not see. The focus of other elements moves as usual, for example to stop the
+// shortcut record mode.
+function keepFieldFocus(event) {
+  if (opencodeFieldsEl.contains(document.activeElement)) event.preventDefault();
+}
+
+// A click on the word "OpenCode" opens and closes the two fields.
+opencodeLabelEl.addEventListener("mousedown", keepFieldFocus);
+
+opencodeLabelEl.addEventListener("click", async () => {
+  if (opencodeFieldsEl.hidden) {
+    opencodeOpen = true;
+    renderOpencode();
+    return;
+  }
+  // Text that the user changed is saved before the close. If it is refused, the fields stay
+  // open with the message. A second click then discards the refused text.
+  const fields = opencodeFields(opencode.enabled || opencodeSetup);
+  const changed = fields.folder !== opencode.folder || fields.model !== opencode.model;
+  const refused =
+    opencodeRefused !== null &&
+    fields.folder === opencodeRefused.folder &&
+    fields.model === opencodeRefused.model;
+  if (changed && !refused && !(await saveOpencode(fields))) return;
+
+  opencodeCloses += 1;
+  opencodeOpen = false;
+  opencodeSetup = false;
+  opencodeInvalid = false;
+  opencodeRefused = null;
+  opencodeMessage = "";
+  renderOpencode();
+});
+
+// The values of the two fields, as the user wrote them.
+function opencodeFields(enabled) {
+  return {
+    enabled,
+    folder: opencodeFolderEl.value.trim(),
+    model: opencodeModelEl.value.trim(),
+  };
+}
+
+opencodeToggleEl.addEventListener("mousedown", keepFieldFocus);
+
+opencodeToggleEl.addEventListener("click", async () => {
+  if (opencode.enabled) {
+    // "Turn off" must always work, so it uses the stored values and not the text of the fields.
+    opencodeCloses += 1;
+    opencodeSetup = false;
+    opencodeInvalid = false;
+    opencodeRefused = null;
+    opencodeOpen = false;
+    await saveOpencode({ ...opencode, enabled: false });
+    return;
+  }
+  // The feature needs a folder. If it is refused, show the fields for the setup.
+  // The feature then goes on when the folder is valid.
+  if (await saveOpencode(opencodeFields(true))) return;
+  opencodeSetup = true;
+  renderOpencode();
+  opencodeFolderEl.focus();
+});
+
+for (const field of [opencodeFolderEl, opencodeModelEl]) {
+  field.addEventListener("change", () => {
+    // "Turn off" hides the fields, and a hidden field loses the focus. That must not save.
+    if (opencodeFieldsEl.hidden) return;
+    saveOpencode(opencodeFields(opencode.enabled || opencodeSetup));
+  });
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") field.blur();
+  });
+}
+
 async function load() {
   const [data, info] = await Promise.all([invoke("get_data"), invoke("get_shortcut")]);
   notes = data.notes;
   color = data.color || COLORS[0];
   shortcut = info;
+  opencode = data.opencode;
   renderColors();
   showNotes();
   renderShortcut();
+  renderOpencode();
 }
 
 form.addEventListener("submit", async (event) => {

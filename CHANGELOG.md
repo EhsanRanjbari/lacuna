@@ -7,6 +7,10 @@ The Chrome extension in `chrome/` is not part of the releases.
 
 ## [Unreleased]
 
+### Added
+
+- An OpenCode mode in the floating panel. It sends the text as a prompt to a new session of OpenCode in WSL. The mode is off until it is switched on in the notes window.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

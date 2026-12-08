@@ -253,3 +253,83 @@ kbd {
   margin: 6px 0 0;
   color: var(--muted);
 }
+
+#opencode {
+  margin-top: 8px;
+}
+
+#opencode-state {
+  flex: 1;
+  color: var(--muted);
+}
+
+#opencode-toggle {
+  padding: 3px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+#opencode-fields {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+#opencode-fields[hidden] {
+  display: none;
+}
+
+#opencode-fields input {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+
+#opencode-fields input:focus {
+  border-color: var(--accent);
+}
+
+#opencode-fields input::placeholder {
+  color: var(--muted);
+}
+
+#opencode-message {
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+
+#opencode-label {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+#opencode-label:hover,
+#opencode-label:focus-visible {
+  color: var(--text);
+}
+
+/* A small arrow shows that the word opens and closes the fields. */
+#opencode-label::after {
+  /* The empty text after the slash keeps the arrow out of the name that a screen reader reads. */
+  content: "›" / "";
+  display: inline-block;
+  margin-left: 5px;
+  transition: transform 0.12s;
+}
+
+#opencode-label[aria-expanded="true"]::after {
+  transform: rotate(90deg);
+}

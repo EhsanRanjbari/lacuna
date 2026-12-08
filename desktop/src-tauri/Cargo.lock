@@ -1949,6 +1949,7 @@ dependencies = [
 name = "lacuna"
 version = "0.2.0"
 dependencies = [
+ "reqwest",
  "serde",
  "serde_json",
  "tauri",

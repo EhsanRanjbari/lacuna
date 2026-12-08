@@ -15,6 +15,28 @@ A small note program. A system-wide shortcut shows a note panel at the pointer.
 - The icon in the notification area opens the list of notes. A right-click shows the menu.
 - The notes are in `%APPDATA%\io.github.ehsanranjbari.lacuna\notes.json`.
 
+## OpenCode
+
+The floating panel can send a prompt to [OpenCode](https://opencode.ai), if OpenCode runs in WSL on the same computer. This function is off by default.
+
+To switch it on, open the list of notes and click **Turn on** in the row "OpenCode" at the bottom. A click on the word "OpenCode" shows and hides the two settings:
+
+- **Folder:** the folder in WSL in which each new session works, for example `/home/you/project`. It must exist.
+- **Model:** `provider/model`, or empty for the default model of OpenCode. OpenCode does not check this value when the session is made, so a wrong value shows only as an error in the session.
+
+To send a prompt:
+
+1. Open the panel with the shortcut. The panel always opens in the note mode.
+2. Click the prompt icon next to the list icon, or push `Ctrl+O`. The panel changes its color and shows "OpenCode".
+3. Write the prompt and push `Enter`. Lacuna makes a new session in OpenCode, sends the text and closes the panel.
+
+What to know:
+
+- The answer of the agent shows in OpenCode, not in Lacuna.
+- The agent works in the folder of the setting, with the permissions that OpenCode has there. If the agent asks for a permission, it waits until you answer in OpenCode.
+- Lacuna reads the address and the password of the OpenCode service from WSL at each send. It does not store the password.
+- OpenCode must be in the default WSL distribution. The interface of OpenCode that Lacuna uses is experimental, so an update of OpenCode can stop this function.
+
 ## Build (on Windows)
 
 1. Install the Microsoft C++ Build Tools with the workload "Desktop development with C++".

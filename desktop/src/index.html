@@ -32,6 +32,16 @@
         <button type="button" id="change"></button>
       </div>
       <p id="shortcut-message" role="status" hidden></p>
+      <div class="row" id="opencode">
+        <button type="button" class="label" id="opencode-label" aria-expanded="false" aria-controls="opencode-fields" title="Show or hide the settings">OpenCode</button>
+        <span id="opencode-state"></span>
+        <button type="button" id="opencode-toggle"></button>
+      </div>
+      <div id="opencode-fields" hidden>
+        <input type="text" id="opencode-folder" placeholder="Folder in WSL, for example /home/you/project" aria-label="OpenCode folder" spellcheck="false" />
+        <input type="text" id="opencode-model" placeholder="Model as provider/model, empty = default" aria-label="OpenCode model" spellcheck="false" />
+      </div>
+      <p id="opencode-message" role="status" hidden></p>
     </footer>
 
     <script src="colors.js"></script>
