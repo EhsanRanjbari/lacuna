@@ -27,6 +27,7 @@ const EDGE_MARGIN: f64 = 8.0;
 const PANEL_WIDTH: f64 = 340.0;
 const PANEL_HEIGHT: f64 = 140.0;
 const PANEL_LIST_HEIGHT: f64 = 420.0;
+const PANEL_CHAT_HEIGHT: f64 = 520.0;
 const HIDDEN_ARG: &str = "--hidden";
 const DEFAULT_SHORTCUT: &str = "Control+Alt+KeyN";
 const KEY_NOT_USABLE: &str = "This key cannot be used. Try a different key.";
@@ -61,9 +62,10 @@ impl Data {
     }
 }
 
-// The list in the floating panel: None when it is closed. When it is open, the value is the
-// distance in physical pixels that the panel moved up to make room for the list above the text box.
-struct PanelList(Mutex<Option<f64>>);
+// The view below the text box of the floating panel: None when the panel is small. When the
+// panel is tall, the first value is the distance in physical pixels that the panel moved up to
+// make room above the text box, and the second value is the tall height in logical pixels.
+struct PanelList(Mutex<Option<(f64, f64)>>);
 
 // The registered shortcut, or the reason why none is registered.
 struct Hotkey(Mutex<Result<Shortcut, String>>);
@@ -254,37 +256,50 @@ fn list_placement(
     }
 }
 
-// Opens or closes the list in the floating panel. The text box stays at its place on the screen.
-// Returns true if the list is above the text box.
+// Moves the panel back to the small size and to the place that it had before it grew.
+fn shrink_panel(panel: &WebviewWindow, grown: &mut Option<(f64, f64)>) {
+    let scale = panel.scale_factor().unwrap_or(1.0);
+    if let (Ok(position), Some((up, _))) = (panel.outer_position(), *grown) {
+        if up > 0.0 {
+            let y = position.y as f64 + up;
+            let _ = panel.set_position(PhysicalPosition::new(position.x as f64, y));
+        }
+    }
+    let _ = panel.set_size(PhysicalSize::new(PANEL_WIDTH * scale, PANEL_HEIGHT * scale));
+    *grown = None;
+}
+
+// Sets what the floating panel shows below the text box: "none", "list" (the notes) or "chat"
+// (the conversation with OpenCode). The text box stays at its place on the screen.
+// Returns true if the view is above the text box.
 #[tauri::command]
-fn set_panel_list(app: AppHandle, list: State<PanelList>, open: bool) -> bool {
+fn set_panel_view(app: AppHandle, list: State<PanelList>, view: String) -> bool {
     let Some(panel) = app.get_webview_window("panel") else {
         return false;
     };
-    let mut shift = list.0.lock().unwrap();
-    if open == shift.is_some() {
-        return shift.is_some_and(|shift| shift > 0.0);
+    let tall = match view.as_str() {
+        "list" => PANEL_LIST_HEIGHT,
+        "chat" => PANEL_CHAT_HEIGHT,
+        _ => PANEL_HEIGHT,
+    };
+    let mut grown = list.0.lock().unwrap();
+    if let Some((up, height)) = *grown {
+        if height == tall {
+            return up > 0.0;
+        }
+        // A different tall size starts from the small panel again.
+        shrink_panel(&panel, &mut grown);
+    }
+    if tall == PANEL_HEIGHT {
+        return false;
     }
 
     let scale = panel.scale_factor().unwrap_or(1.0);
     let width = PANEL_WIDTH * scale;
     let small = PANEL_HEIGHT * scale;
-    let large = PANEL_LIST_HEIGHT * scale;
-    let position = panel.outer_position().ok();
-
-    if !open {
-        // Move the panel down again by the distance that it moved up.
-        if let (Some(position), Some(up)) = (position, shift.filter(|up| *up > 0.0)) {
-            let y = position.y as f64 + up;
-            let _ = panel.set_position(PhysicalPosition::new(position.x as f64, y));
-        }
-        let _ = panel.set_size(PhysicalSize::new(width, small));
-        *shift = None;
-        return false;
-    }
-
+    let large = tall * scale;
     let (mut above, mut height) = (false, large);
-    if let (Some(position), Ok(Some(monitor))) = (position, panel.current_monitor()) {
+    if let (Ok(position), Ok(Some(monitor))) = (panel.outer_position(), panel.current_monitor()) {
         let area_top = monitor.position().y as f64 + EDGE_MARGIN;
         let area_bottom = monitor.position().y as f64 + monitor.size().height as f64 - EDGE_MARGIN;
         let top = position.y as f64;
@@ -295,7 +310,7 @@ fn set_panel_list(app: AppHandle, list: State<PanelList>, open: bool) -> bool {
         }
     }
     let _ = panel.set_size(PhysicalSize::new(width, height));
-    *shift = Some(if above { height - small } else { 0.0 });
+    *grown = Some((if above { height - small } else { 0.0 }, tall));
     above
 }
 
@@ -313,23 +328,48 @@ fn set_opencode_settings(
         model: model.trim().to_string(),
     };
     settings.validate()?;
+    // With the feature off, the password of OpenCode must not stay in memory.
+    if !settings.enabled {
+        app.state::<opencode::Connection>().clear();
+    }
     store.update(&app, |data| data.opencode = settings)
 }
 
-// Sends the text to a new session of OpenCode. Returns the id of the session.
+// The settings, if this window can use OpenCode now.
+fn opencode_settings(window: &WebviewWindow, store: &Store) -> Result<opencode::Settings, String> {
+    let settings = store.data.lock().unwrap().opencode.clone();
+    opencode::check_caller(window.label(), &settings)?;
+    Ok(settings)
+}
+
+// Sends the text to the session of OpenCode, or to a new session if there is none.
+// Returns the id of the session and the id of the prompt.
 #[tauri::command]
 async fn send_to_opencode(
     window: WebviewWindow,
     store: State<'_, Store>,
+    connection: State<'_, opencode::Connection>,
     text: String,
-) -> Result<String, String> {
-    let settings = store.data.lock().unwrap().opencode.clone();
-    opencode::check_caller(window.label(), &settings)?;
+    session: Option<String>,
+) -> Result<opencode::Sent, String> {
+    let settings = opencode_settings(&window, &store)?;
     let text = text.trim();
     if text.is_empty() {
         return Err("There is no text to send.".into());
     }
-    opencode::send(&settings, text).await
+    opencode::send(&connection, &settings, text, session.as_deref()).await
+}
+
+// Reads the conversation of a session of OpenCode.
+#[tauri::command]
+async fn opencode_conversation(
+    window: WebviewWindow,
+    store: State<'_, Store>,
+    connection: State<'_, opencode::Connection>,
+    session: String,
+) -> Result<opencode::Conversation, String> {
+    opencode_settings(&window, &store)?;
+    opencode::conversation(&connection, &session).await
 }
 
 #[tauri::command]
@@ -419,6 +459,7 @@ fn main() {
             let no_shortcut = hotkey.is_err();
             app.manage(Hotkey(Mutex::new(hotkey)));
             app.manage(PanelList(Mutex::new(None)));
+            app.manage(opencode::Connection::default());
             app.manage(Store {
                 path,
                 data: Mutex::new(data),
@@ -493,9 +534,10 @@ fn main() {
             get_shortcut,
             set_shortcut,
             export_notes,
-            set_panel_list,
+            set_panel_view,
             set_opencode_settings,
             send_to_opencode,
+            opencode_conversation,
             hide_panel
         ])
         .run(tauri::generate_context!())

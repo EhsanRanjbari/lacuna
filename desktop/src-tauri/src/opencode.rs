@@ -8,7 +8,7 @@ use std::{
     io::Read,
     os::windows::process::CommandExt,
     process::{Command, Stdio},
-    sync::mpsc,
+    sync::{mpsc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -74,8 +74,8 @@ fn parse_model(text: &str) -> Result<Option<(&str, &str)>, String> {
     }
 }
 
-#[derive(Deserialize)]
-struct Service {
+#[derive(Clone, Deserialize)]
+pub struct Service {
     url: String,
     password: String,
 }
@@ -166,87 +166,343 @@ fn read_service_file() -> Result<String, String> {
 }
 
 const NO_ANSWER: &str = "OpenCode did not answer.";
+const NOT_RUNNING: &str = "OpenCode is not running.";
+const SESSION_GONE: &str = "The session is gone. Push New.";
+// The largest number of items that OpenCode gives in one answer. Tool steps are items also.
+const ITEM_LIMIT: usize = 200;
 
-// The error itself is not used in the text: it can contain the address.
-fn request_error(error: reqwest::Error) -> String {
+// The address and the password of the service, kept in memory between the calls. A poll each
+// second must not start WSL each second. The values are not written to disk, and they are
+// read again after a connection error or a refused password.
+#[derive(Default)]
+pub struct Connection(Mutex<Option<Service>>);
+
+impl Connection {
+    pub fn clear(&self) {
+        *self.0.lock().unwrap() = None;
+    }
+
+    async fn service(&self, fresh: bool) -> Result<Service, String> {
+        if !fresh {
+            if let Some(service) = self.0.lock().unwrap().clone() {
+                return Ok(service);
+            }
+        }
+        let raw = tauri::async_runtime::spawn_blocking(read_service_file)
+            .await
+            .map_err(|_| "WSL did not answer.".to_string())??;
+        let service = parse_service(&raw)?;
+        *self.0.lock().unwrap() = Some(service.clone());
+        Ok(service)
+    }
+}
+
+// Why a call failed. The text is for the user.
+#[derive(Debug, PartialEq)]
+enum Failure {
+    // The request did not reach the service, so a second try is safe.
+    Connect,
+    // It is not known if the service got the request.
+    Timeout,
+    // The service answered with an error: the status and the body.
+    Status(u16, String),
+    Other(String),
+}
+
+impl Failure {
+    fn text(&self) -> String {
+        match self {
+            Failure::Connect => NOT_RUNNING.into(),
+            Failure::Timeout => NO_ANSWER.into(),
+            Failure::Status(status, body) => error_text(*status, body),
+            Failure::Other(text) => text.clone(),
+        }
+    }
+
+    fn is_missing_session(&self) -> bool {
+        matches!(self, Failure::Status(404, body) if body.contains("SessionNotFoundError"))
+    }
+}
+
+// The error itself is not used in a text: it can contain the address.
+fn request_failure(error: reqwest::Error) -> Failure {
     if error.is_timeout() {
-        NO_ANSWER.into()
+        Failure::Timeout
+    } else if error.is_connect() {
+        Failure::Connect
     } else {
-        "OpenCode is not running.".into()
+        Failure::Other(NOT_RUNNING.into())
     }
 }
 
-async fn post(
-    client: &reqwest::Client,
-    service: &Service,
-    path: &str,
-    body: &Value,
-) -> Result<Value, String> {
-    let url = format!("{}{path}", service.url.trim_end_matches('/'));
-    let response = client
-        .post(url)
-        .basic_auth(USER_NAME, Some(&service.password))
-        .json(body)
-        .send()
-        .await
-        .map_err(request_error)?;
-    let status = response.status();
-    let text = response.text().await.map_err(request_error)?;
-    if !status.is_success() {
-        return Err(error_text(status.as_u16(), &text));
-    }
-    serde_json::from_str(&text).map_err(|_| "The answer of OpenCode cannot be read.".to_string())
-}
-
-// Makes a new session and sends the text to it. Returns the id of the session.
-pub async fn send(settings: &Settings, text: &str) -> Result<String, String> {
-    let body = session_body(settings)?;
-    let raw = tauri::async_runtime::spawn_blocking(read_service_file)
-        .await
-        .map_err(|_| "WSL did not answer.".to_string())??;
-    let service = parse_service(&raw)?;
-
-    // No proxy and no redirect: the password must not go to a different address.
-    let client = reqwest::Client::builder()
+// No proxy and no redirect: the password must not go to a different address.
+fn client() -> Result<reqwest::Client, Failure> {
+    reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_LIMIT)
         .timeout(REQUEST_LIMIT)
         .build()
-        .map_err(|_| "The connection cannot be made.".to_string())?;
+        .map_err(|_| Failure::Other("The connection cannot be made.".into()))
+}
 
-    let session = post(&client, &service, "/api/session", &body).await?;
-    let id = session["data"]["id"]
-        .as_str()
-        .ok_or("The answer of OpenCode cannot be read.")?
-        .to_string();
+async fn request(
+    service: &Service,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Value, Failure> {
+    let url = format!("{}{path}", service.url.trim_end_matches('/'));
+    let mut request = client()?
+        .request(method, url)
+        .basic_auth(USER_NAME, Some(&service.password));
+    if let Some(body) = body {
+        request = request.json(body);
+    }
+    let response = request.send().await.map_err(request_failure)?;
+    let status = response.status();
+    let text = response.text().await.map_err(request_failure)?;
+    if !status.is_success() {
+        return Err(Failure::Status(status.as_u16(), text));
+    }
+    if text.is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&text)
+        .map_err(|_| Failure::Other("The answer of OpenCode cannot be read.".into()))
+}
+
+// One call to the service. After a connection error or a refused password, the address and
+// the password are read again and the call runs one more time. These two errors mean that
+// the service did not accept the request, so the second try cannot do the work two times.
+async fn call(
+    connection: &Connection,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Value, Failure> {
+    let service = connection.service(false).await.map_err(Failure::Other)?;
+    match request(&service, method.clone(), path, body).await {
+        Err(Failure::Connect) | Err(Failure::Status(401, _)) => {
+            let service = connection.service(true).await.map_err(Failure::Other)?;
+            request(&service, method, path, body).await
+        }
+        result => result,
+    }
+}
+
+// A session id goes into the path of a request, so it must have only safe characters.
+fn is_session_id(id: &str) -> bool {
+    id.strip_prefix("ses_").is_some_and(|rest| {
+        !rest.is_empty() && rest.len() <= 60 && rest.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Sent {
+    // The session that got the prompt.
+    pub session: String,
+    // The id of the prompt in that session.
+    pub message: String,
+}
+
+// Sends the text to the session, or to a new session if there is none.
+pub async fn send(
+    connection: &Connection,
+    settings: &Settings,
+    text: &str,
+    session: Option<&str>,
+) -> Result<Sent, String> {
+    let (id, created) = match session {
+        Some(id) if is_session_id(id) => (id.to_string(), false),
+        Some(_) => return Err(SESSION_GONE.into()),
+        None => {
+            let body = session_body(settings)?;
+            let answer = call(
+                connection,
+                reqwest::Method::POST,
+                "/api/session",
+                Some(&body),
+            )
+            .await
+            .map_err(|failure| failure.text())?;
+            let id = answer["data"]["id"]
+                .as_str()
+                .filter(|id| is_session_id(id))
+                .ok_or("The answer of OpenCode cannot be read.")?
+                .to_string();
+            (id, true)
+        }
+    };
 
     let prompt = json!({ "text": text });
-    if let Err(error) = post(
-        &client,
-        &service,
-        &format!("/api/session/{id}/prompt"),
-        &prompt,
-    )
-    .await
-    {
+    let path = format!("/api/session/{id}/prompt");
+    match call(connection, reqwest::Method::POST, &path, Some(&prompt)).await {
+        Ok(answer) => Ok(Sent {
+            session: id,
+            message: answer["data"]["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        }),
         // After a time limit, it is not known if OpenCode got the prompt. The session stays,
         // and the user must look before a second send starts a second agent.
-        if error == NO_ANSWER {
-            return Err(format!(
-                "{NO_ANSWER} Look in OpenCode before you send again."
-            ));
+        Err(Failure::Timeout) => Err(format!(
+            "{NO_ANSWER} Look in OpenCode before you send again."
+        )),
+        Err(failure) if !created && failure.is_missing_session() => Err(SESSION_GONE.into()),
+        Err(failure) => {
+            // Do not leave an empty session for each try that fails. A session that had a
+            // conversation before this send is never deleted.
+            if created {
+                let path = format!("/api/session/{id}");
+                let _ = call(connection, reqwest::Method::DELETE, &path, None).await;
+            }
+            Err(failure.text())
         }
-        // Do not leave an empty session for each try that fails.
-        let url = format!("{}/api/session/{id}", service.url.trim_end_matches('/'));
-        let _ = client
-            .delete(url)
-            .basic_auth(USER_NAME, Some(&service.password))
-            .send()
-            .await;
-        return Err(error);
     }
-    Ok(id)
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Message {
+    pub id: String,
+    // "user" or "assistant".
+    pub role: &'static str,
+    pub text: String,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Conversation {
+    // The messages that have text, oldest first.
+    pub messages: Vec<Message>,
+    // "working", "done" or "failed".
+    pub status: &'static str,
+    // The tool that runs now, for example "shell". Empty if none runs.
+    pub activity: String,
+    // The id of the newest item that says that the agent stopped. Empty if there is none.
+    pub idle: String,
+    // Why the agent stopped, when the status is "failed".
+    pub error: String,
+}
+
+// Makes the small form for the page from the items of OpenCode, which come newest first.
+fn map_conversation(items: &[Value], active: bool) -> Conversation {
+    let mut messages = Vec::new();
+    for item in items.iter().rev() {
+        let id = item["id"].as_str().unwrap_or_default().to_string();
+        match item["type"].as_str() {
+            Some("user") => {
+                let text = item["text"].as_str().unwrap_or_default().to_string();
+                if !text.is_empty() {
+                    messages.push(Message {
+                        id,
+                        role: "user",
+                        text,
+                    });
+                }
+            }
+            Some("assistant") => {
+                let text = item["content"]
+                    .as_array()
+                    .map(|parts| {
+                        parts
+                            .iter()
+                            .filter(|part| part["type"] == "text")
+                            .filter_map(|part| part["text"].as_str())
+                            .filter(|text| !text.trim().is_empty())
+                            .collect::<Vec<_>>()
+                            .join("\n\n")
+                    })
+                    .unwrap_or_default();
+                if !text.is_empty() {
+                    messages.push(Message {
+                        id,
+                        role: "assistant",
+                        text,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // The newest assistant item has the tool that runs now.
+    let activity = items
+        .iter()
+        .find(|item| item["type"] == "assistant")
+        .and_then(|item| item["content"].as_array())
+        .and_then(|parts| {
+            parts.iter().rev().find(|part| {
+                part["type"] == "tool"
+                    && !matches!(
+                        part["state"]["status"].as_str(),
+                        Some("completed" | "error")
+                    )
+            })
+        })
+        .and_then(|part| part["name"].as_str())
+        .filter(|_| active)
+        .unwrap_or_default()
+        .to_string();
+
+    let newest_idle = items.iter().find(|item| item["type"] == "idle");
+    let idle = newest_idle
+        .and_then(|item| item["id"].as_str())
+        .unwrap_or_default()
+        .to_string();
+    let outcome = newest_idle.and_then(|item| item["outcome"].as_str());
+
+    let (status, error) = if active {
+        ("working", String::new())
+    } else {
+        match outcome {
+            None | Some("succeeded") => ("done", String::new()),
+            Some("interrupted") => ("failed", "The agent was stopped.".to_string()),
+            Some(_) => {
+                let message = newest_idle
+                    .and_then(|item| item["error"]["message"].as_str())
+                    .filter(|message| !message.is_empty())
+                    .unwrap_or("The agent stopped with an error.");
+                ("failed", message.chars().take(MESSAGE_LIMIT).collect())
+            }
+        }
+    };
+
+    Conversation {
+        messages,
+        status,
+        activity,
+        idle,
+        error,
+    }
+}
+
+// Reads the conversation of a session.
+pub async fn conversation(connection: &Connection, session: &str) -> Result<Conversation, String> {
+    if !is_session_id(session) {
+        return Err(SESSION_GONE.into());
+    }
+    let path = format!("/api/session/{session}/message?limit={ITEM_LIMIT}");
+    let items = match call(connection, reqwest::Method::GET, &path, None).await {
+        Ok(answer) => answer,
+        Err(failure) if failure.is_missing_session() => return Err(SESSION_GONE.into()),
+        Err(failure) => return Err(failure.text()),
+    };
+    let active = call(
+        connection,
+        reqwest::Method::GET,
+        "/api/session/active",
+        None,
+    )
+    .await
+    .map_err(|failure| failure.text())?;
+    Ok(map_conversation(
+        items["data"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
+        active["data"].get(session).is_some(),
+    ))
 }
 
 #[cfg(test)]
@@ -375,7 +631,166 @@ mod tests {
         assert_eq!(error_text(500, &long).chars().count(), MESSAGE_LIMIT);
     }
 
-    // A real send. It makes one session in the OpenCode of this computer. Run it by hand:
+    #[test]
+    fn a_session_id_has_only_safe_characters() {
+        for id in ["ses_dadf0d0d9ffehEokvUVdkzvdpD", "ses_1"] {
+            assert!(is_session_id(id), "{id}");
+        }
+        for id in [
+            "",
+            "ses_",
+            "ses",
+            "msg_123",
+            "ses_a/b",
+            "ses_a?x=1",
+            "ses_a b",
+            "../ses_a",
+            "ses_ä",
+        ] {
+            assert!(!is_session_id(id), "{id}");
+        }
+        assert!(!is_session_id(&format!("ses_{}", "a".repeat(61))));
+    }
+
+    fn user(id: &str, text: &str) -> Value {
+        json!({ "id": id, "type": "user", "text": text })
+    }
+
+    fn assistant(id: &str, parts: Value) -> Value {
+        json!({ "id": id, "type": "assistant", "content": parts })
+    }
+
+    fn text(text: &str) -> Value {
+        json!({ "type": "text", "text": text })
+    }
+
+    fn tool(name: &str, status: &str) -> Value {
+        json!({ "type": "tool", "name": name, "state": { "status": status } })
+    }
+
+    fn idle(id: &str, outcome: &str) -> Value {
+        json!({ "id": id, "type": "idle", "outcome": outcome })
+    }
+
+    #[test]
+    fn the_conversation_has_the_text_messages_oldest_first() {
+        // OpenCode gives the items newest first.
+        let items = [
+            idle("i2", "succeeded"),
+            assistant(
+                "a2",
+                json!([{ "type": "reasoning" }, text("part one"), text("part two")]),
+            ),
+            assistant("a1", json!([tool("shell", "completed")])),
+            json!({ "id": "s1", "type": "system", "text": "date" }),
+            user("u1", "question"),
+        ];
+        let conversation = map_conversation(&items, false);
+        assert_eq!(
+            conversation.messages,
+            vec![
+                Message {
+                    id: "u1".into(),
+                    role: "user",
+                    text: "question".into()
+                },
+                Message {
+                    id: "a2".into(),
+                    role: "assistant",
+                    text: "part one\n\npart two".into()
+                },
+            ]
+        );
+        assert_eq!(conversation.status, "done");
+        assert_eq!(conversation.idle, "i2");
+        assert_eq!(conversation.activity, "");
+        assert_eq!(conversation.error, "");
+    }
+
+    #[test]
+    fn a_session_that_runs_is_working_and_shows_its_tool() {
+        let items = [
+            assistant(
+                "a1",
+                json!([
+                    text("I look at the files."),
+                    tool("read", "completed"),
+                    tool("shell", "running")
+                ]),
+            ),
+            user("u1", "question"),
+            idle("i1", "succeeded"),
+        ];
+        let conversation = map_conversation(&items, true);
+        assert_eq!(conversation.status, "working");
+        assert_eq!(conversation.activity, "shell");
+        // The idle item is from the turn before, so the page can see that this turn did not end.
+        assert_eq!(conversation.idle, "i1");
+        // A tool that is not complete in a session that does not run is not an activity.
+        assert_eq!(map_conversation(&items, false).activity, "");
+    }
+
+    #[test]
+    fn the_status_follows_the_newest_idle_item() {
+        assert_eq!(map_conversation(&[], false).status, "done");
+        assert_eq!(map_conversation(&[], true).status, "working");
+        let stopped =
+            map_conversation(&[idle("i2", "interrupted"), idle("i1", "succeeded")], false);
+        assert_eq!(
+            (stopped.status, stopped.error.as_str()),
+            ("failed", "The agent was stopped.")
+        );
+        let mut failed = idle("i1", "failed");
+        failed["error"] = json!({ "message": "The model refused the request." });
+        let failed = map_conversation(&[failed], false);
+        assert_eq!(
+            (failed.status, failed.error.as_str()),
+            ("failed", "The model refused the request.")
+        );
+        let no_reason = map_conversation(&[idle("i1", "failed")], false);
+        assert_eq!(no_reason.error, "The agent stopped with an error.");
+    }
+
+    #[test]
+    fn many_tool_steps_do_not_make_empty_messages() {
+        let mut items: Vec<Value> = (0..ITEM_LIMIT - 1)
+            .map(|n| assistant(&format!("a{n}"), json!([tool("shell", "completed")])))
+            .collect();
+        items.push(user("u1", "do much work"));
+        let conversation = map_conversation(&items, true);
+        assert_eq!(conversation.messages.len(), 1);
+        assert_eq!(conversation.messages[0].text, "do much work");
+    }
+
+    #[test]
+    fn only_a_missing_session_is_reported_as_gone() {
+        let gone = Failure::Status(
+            404,
+            r#"{"_tag":"SessionNotFoundError","message":"x"}"#.into(),
+        );
+        assert!(gone.is_missing_session());
+        let folder = Failure::Status(
+            404,
+            r#"{"_tag":"LocationNotFoundError","message":"x"}"#.into(),
+        );
+        assert!(!folder.is_missing_session());
+        assert_eq!(folder.text(), "The folder does not exist in WSL.");
+        assert_eq!(Failure::Connect.text(), NOT_RUNNING);
+        assert_eq!(Failure::Timeout.text(), NO_ANSWER);
+    }
+
+    #[test]
+    fn the_connection_forgets_the_password_when_it_is_cleared() {
+        let connection = Connection::default();
+        *connection.0.lock().unwrap() = Some(Service {
+            url: "http://127.0.0.1:1".into(),
+            password: "secret".into(),
+        });
+        connection.clear();
+        assert!(connection.0.lock().unwrap().is_none());
+    }
+
+    // A real conversation. It makes one session in the OpenCode of this computer. Run it by hand:
     // set LACUNA_TEST_FOLDER to a folder in WSL, then `cargo test -- --ignored live_send`.
     #[test]
     #[ignore]
@@ -383,12 +798,72 @@ mod tests {
         let folder = std::env::var("LACUNA_TEST_FOLDER").expect("LACUNA_TEST_FOLDER");
         let model = std::env::var("LACUNA_TEST_MODEL").unwrap_or_default();
         let settings = settings(true, &folder, &model);
-        let id = tauri::async_runtime::block_on(send(
-            &settings,
-            "This is a connection test from Lacuna. Reply with the single word OK.",
-        ))
-        .unwrap();
-        println!("session: {id}");
-        assert!(id.starts_with("ses"));
+        let connection = Connection::default();
+        tauri::async_runtime::block_on(async {
+            let first = send(
+                &connection,
+                &settings,
+                "This is a test from Lacuna. Reply with the single word ONE.",
+                None,
+            )
+            .await
+            .unwrap();
+            println!("session: {} message: {}", first.session, first.message);
+            assert!(is_session_id(&first.session));
+            assert!(first.message.starts_with("msg"));
+
+            let wait = |marker: &'static str, session: String| {
+                let connection = &connection;
+                async move {
+                    for second in 0..420 {
+                        let now = conversation(connection, &session).await.unwrap();
+                        let answered = now
+                            .messages
+                            .iter()
+                            .any(|m| m.role == "assistant" && m.text.contains(marker));
+                        if second % 20 == 0 || answered {
+                            println!(
+                                "t={second}s status={} activity={:?} messages={}",
+                                now.status,
+                                now.activity,
+                                now.messages.len()
+                            );
+                        }
+                        if now.status != "working" && answered {
+                            return now;
+                        }
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                    panic!("no answer with {marker}");
+                }
+            };
+            let one = wait("ONE", first.session.clone()).await;
+            assert_eq!(one.messages[0].id, first.message);
+            assert_eq!(one.status, "done");
+
+            // A second prompt goes to the same session.
+            let second = send(
+                &connection,
+                &settings,
+                "Now reply with the single word TWO.",
+                Some(&first.session),
+            )
+            .await
+            .unwrap();
+            assert_eq!(second.session, first.session);
+            let two = wait("TWO", first.session.clone()).await;
+            assert_eq!(two.messages.len(), 4);
+            assert_ne!(two.idle, one.idle);
+
+            // A session that does not exist.
+            assert_eq!(
+                conversation(&connection, "ses_doesnotexist000").await,
+                Err(SESSION_GONE.to_string())
+            );
+            assert_eq!(
+                send(&connection, &settings, "x", Some("ses_doesnotexist000")).await,
+                Err(SESSION_GONE.to_string())
+            );
+        });
     }
 }

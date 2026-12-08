@@ -9,17 +9,36 @@ const listButton = document.getElementById("list");
 const notesEl = document.getElementById("notes");
 const modeButton = document.getElementById("mode");
 const modeLabel = document.getElementById("mode-label");
+const newButton = document.getElementById("new-session");
+const chatEl = document.getElementById("chat");
 
 const MODE_TITLE = "Send to OpenCode (Ctrl+O)";
+const POLL_MS = 1000;
+// After a send, the agent must start in this time. If not, the panel stops the wait.
+const START_LIMIT_MS = 15000;
 
 let color = COLORS[0];
-let listOpen = false;
+// What shows below the text box: "none", "list" (the notes) or "chat" (the conversation).
+let view = "none";
 // The OpenCode feature is on in the settings.
 let agentEnabled = false;
 // The panel sends the text to OpenCode. If not, it saves the text as a note.
 let agentMode = false;
 let sending = false;
 let agentError = "";
+// The session of OpenCode that the next prompt goes to. null makes a new session.
+let sessionId = null;
+// The conversation from the backend: { messages, status, activity, idle, error }.
+let chat = { messages: [], status: "done", activity: "", idle: "", error: "" };
+// Prompts that were sent, but that OpenCode did not put into the conversation yet.
+let pendingPrompts = [];
+// The agent works, or a prompt was sent and the agent did not start yet.
+let working = false;
+let pollTimer = 0;
+let pollBusy = false;
+// The values at the last send: the id of the newest "stopped" item, and the time.
+let idleAtSend = "";
+let sentAt = 0;
 
 function renderColors() {
   colorsEl.replaceChildren(
@@ -57,38 +76,45 @@ const list = createNotesList(notesEl, {
   onDone: () => text.focus(),
 });
 
-// The backend changes the size of the window. It answers true if the panel grew upward,
-// because there was no room below. The list is then above the text box.
-async function setListOpen(open) {
-  if (open === listOpen) return;
-  listOpen = open;
-  if (open) {
+// Changes what shows below the text box. The backend changes the size of the window and
+// answers true if the panel grew upward, because there was no room below. The view is then
+// above the text box. The changes run one after the other, so that two backend calls cannot
+// arrive in the wrong order.
+let viewQueue = Promise.resolve();
+function setView(next) {
+  viewQueue = viewQueue.then(() => applyView(next)).catch(() => {});
+  return viewQueue;
+}
+
+async function applyView(next) {
+  if (next === view) return;
+  // An edit of a note does not stay open when the list goes away.
+  list.cancelEdit();
+  if (next === "list") {
     const data = await invoke("get_data");
-    if (!listOpen) return;
-    // An edit that could not close with the list, because its save was in progress, must not come back.
-    list.cancelEdit();
     list.setNotes(data.notes);
-  } else {
-    list.cancelEdit();
   }
-  const above = await invoke("set_panel_list", { open });
-  if (open !== listOpen) return;
-  panel.classList.toggle("list-above", open && above);
-  notesEl.hidden = !open;
-  listButton.setAttribute("aria-expanded", String(open));
+  const above = await invoke("set_panel_view", { view: next });
+  view = next;
+  showView(above);
+}
+
+function showView(above) {
+  panel.classList.toggle("list-above", view !== "none" && above);
+  notesEl.hidden = view !== "list";
+  chatEl.hidden = view !== "chat";
+  listButton.setAttribute("aria-expanded", String(view === "list"));
 }
 
 // The backend shows the small panel at each open, so the page only sets its own state.
-function resetList() {
+function resetView() {
   list.cancelEdit();
-  listOpen = false;
-  panel.classList.remove("list-above");
-  notesEl.hidden = true;
-  listButton.setAttribute("aria-expanded", "false");
+  view = "none";
+  showView(false);
 }
 
 listButton.addEventListener("click", () => {
-  setListOpen(!listOpen);
+  setView(view === "list" ? "none" : "list");
   text.focus();
 });
 
@@ -100,14 +126,115 @@ notesEl.addEventListener("mouseup", (event) => {
 
 // An edit or a delete in the list changes the notes. Read them again while the list is open.
 listen("data-changed", async () => {
-  if (!listOpen) return;
+  if (view !== "list") return;
   const data = await invoke("get_data");
-  if (listOpen) list.setNotes(data.notes);
+  if (view === "list") list.setNotes(data.notes);
 });
+
+// Shows the conversation: the messages, the prompts that are on their way, and a status line.
+function renderChat(toBottom = false) {
+  // Stay at the bottom only if the user is there, so that older text can be read during an update.
+  const atBottom = chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 8;
+  const shown = [...chat.messages, ...pendingPrompts];
+  chatEl.replaceChildren(
+    ...shown.map((message) => {
+      const item = document.createElement("div");
+      item.className = `message ${message.role}`;
+      item.textContent = message.text;
+      return item;
+    })
+  );
+  if (working) {
+    const status = document.createElement("div");
+    status.className = "chat-status";
+    status.textContent = chat.activity ? `Working… (${chat.activity})` : "Working…";
+    chatEl.append(status);
+  }
+  if (toBottom || atBottom) chatEl.scrollTop = chatEl.scrollHeight;
+}
+
+function stopPoll() {
+  clearInterval(pollTimer);
+  pollTimer = 0;
+}
+
+// Reads the conversation one time.
+async function pollOnce() {
+  if (pollBusy || !sessionId) return;
+  pollBusy = true;
+  const session = sessionId;
+  try {
+    const next = await invoke("opencode_conversation", { session });
+    // The user started a new session or left the conversation during the call.
+    if (session !== sessionId) return;
+    chat = next;
+    pendingPrompts = pendingPrompts.filter(
+      (prompt) => !next.messages.some((message) => message.id === prompt.id)
+    );
+    // After a send, the agent can need a moment to start. The turn is complete when the agent
+    // does not work and a new "stopped" item is there.
+    const started = next.idle !== idleAtSend;
+    const late = Date.now() - sentAt > START_LIMIT_MS;
+    working = next.status === "working" || (!started && !late);
+    if (!working) {
+      stopPoll();
+      if (next.status === "failed") agentError = next.error;
+      else if (!started && sentAt) agentError = "OpenCode did not start the agent.";
+    }
+    renderChat();
+    renderMode();
+  } catch (error) {
+    if (session !== sessionId) return;
+    working = false;
+    agentError = String(error);
+    stopPoll();
+    renderChat();
+    renderMode();
+  } finally {
+    pollBusy = false;
+  }
+}
+
+// Reads the conversation now, and then each second while the panel shows it.
+function startPoll() {
+  stopPoll();
+  pollOnce();
+  pollTimer = setInterval(() => {
+    if (agentMode && view === "chat" && document.hasFocus()) pollOnce();
+  }, POLL_MS);
+}
+
+// Shows the conversation of the session again, for example after the panel opens.
+function showChat() {
+  if (!sessionId) return;
+  // No send is in progress here, so the status from OpenCode decides.
+  idleAtSend = "";
+  sentAt = 0;
+  setView("chat").then(() => renderChat(true));
+  startPoll();
+}
+
+// Forgets the session. The next prompt makes a new session.
+function newSession() {
+  if (sending) return;
+  stopPoll();
+  sessionId = null;
+  chat = { messages: [], status: "done", activity: "", idle: "", error: "" };
+  pendingPrompts = [];
+  working = false;
+  agentError = "";
+  setView("none");
+  renderChat();
+  renderMode();
+  text.focus();
+}
 
 function renderMode() {
   modeButton.hidden = !agentEnabled;
-  modeButton.title = agentMode ? "Write a note (Ctrl+O)" : MODE_TITLE;
+  // A mark on the button shows that a conversation waits behind it.
+  modeButton.classList.toggle("has-session", sessionId !== null && !agentMode);
+  if (agentMode) modeButton.title = "Write a note (Ctrl+O)";
+  else modeButton.title = sessionId ? "Show the conversation (Ctrl+O)" : MODE_TITLE;
   modeButton.setAttribute("aria-label", modeButton.title);
   modeButton.setAttribute("aria-pressed", String(agentMode));
   panel.classList.toggle("agent", agentMode);
@@ -119,6 +246,9 @@ function renderMode() {
   modeLabel.title = agentError;
   modeLabel.classList.toggle("failed", agentError !== "");
 
+  newButton.hidden = !agentMode || sessionId === null;
+  newButton.disabled = sending;
+
   save.textContent = agentMode ? "Send" : "Save";
   save.disabled = sending;
   text.placeholder = agentMode ? "Ask OpenCode…" : "Write a note…";
@@ -129,13 +259,19 @@ function setAgentMode(on) {
   if (sending || on === agentMode || (on && !agentEnabled)) return;
   agentMode = on;
   agentError = "";
-  if (on) setListOpen(false);
+  if (on && sessionId) {
+    showChat();
+  } else {
+    stopPoll();
+    setView("none");
+  }
   renderMode();
   text.focus();
 }
 
 async function load() {
-  resetList();
+  resetView();
+  stopPoll();
   // Each open starts in the note mode, so that a note cannot go to an agent by accident.
   // A send that is in progress, or that failed while the panel was hidden, stays visible.
   if (!sending && !agentError) agentMode = false;
@@ -144,15 +280,21 @@ async function load() {
   color = data.color || COLORS[0];
   agentEnabled = data.opencode.enabled;
   if (!agentEnabled && !sending) {
+    // With the feature off, the session and its conversation are forgotten.
     agentMode = false;
     agentError = "";
+    sessionId = null;
+    chat = { messages: [], status: "done", activity: "", idle: "", error: "" };
+    pendingPrompts = [];
+    working = false;
   }
   renderColors();
   renderMode();
+  if (agentMode && sessionId) showChat();
   text.focus();
 }
 
-// Sends the text to a new session of OpenCode.
+// Sends the text to the session of OpenCode, or to a new session, and shows the conversation.
 async function sendPrompt() {
   const sent = text.value;
   if (sending || !sent.trim()) return;
@@ -160,18 +302,24 @@ async function sendPrompt() {
   agentError = "";
   renderMode();
   try {
-    await invoke("send_to_opencode", { text: sent });
-    // If the user changed the text during the send, the new text stays and the panel stays open.
-    if (text.value === sent) {
-      text.value = "";
-      agentMode = false;
-      invoke("hide_panel");
-    }
+    const result = await invoke("send_to_opencode", { text: sent, session: sessionId });
+    sessionId = result.session;
+    // The prompt shows at once. OpenCode puts it into the conversation some time later.
+    pendingPrompts.push({ id: result.message, role: "user", text: sent.trim() });
+    idleAtSend = chat.idle;
+    sentAt = Date.now();
+    working = true;
+    // If the user changed the text during the send, the new text stays.
+    if (text.value === sent) text.value = "";
+    await setView("chat");
+    renderChat(true);
+    startPoll();
   } catch (error) {
     agentError = String(error);
   } finally {
     sending = false;
     renderMode();
+    text.focus();
   }
 }
 
@@ -196,6 +344,7 @@ async function submit() {
 save.addEventListener("click", submit);
 
 modeButton.addEventListener("click", () => setAgentMode(!agentMode));
+newButton.addEventListener("click", newSession);
 
 // An error shows until the user changes the text.
 text.addEventListener("input", () => {
@@ -209,7 +358,7 @@ document.addEventListener("keydown", (event) => {
   if (event.ctrlKey && !event.altKey && !event.shiftKey && event.keyCode === 79) {
     event.preventDefault();
     // During an edit of a note in the list, the key does nothing, so that the edit is not lost.
-    if (!event.repeat && !(listOpen && list.isEditing())) setAgentMode(!agentMode);
+    if (!event.repeat && !(view === "list" && list.isEditing())) setAgentMode(!agentMode);
     return;
   }
   if (event.key === "Escape") {
@@ -218,18 +367,20 @@ document.addEventListener("keydown", (event) => {
     // During a send, the text must stay until the answer comes.
     if (sending) return;
     // From inside to outside: an open edit, then the list, then the panel.
-    if (listOpen && list.isEditing()) {
+    if (view === "list" && list.isEditing()) {
       list.cancelEdit();
       text.focus();
       return;
     }
-    if (listOpen) {
-      setListOpen(false);
+    if (view === "list") {
+      setView("none");
       text.focus();
       return;
     }
+    // The session stays, so that the conversation shows again at the next open.
     text.value = "";
     agentError = "";
+    stopPoll();
     invoke("hide_panel");
   } else if (event.key === "Enter" && !event.shiftKey && event.target === text) {
     event.preventDefault();
