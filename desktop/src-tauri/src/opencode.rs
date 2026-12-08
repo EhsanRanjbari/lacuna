@@ -7,6 +7,7 @@
 //! and not given to the page.
 
 use std::{
+    collections::HashMap,
     io::Read,
     os::windows::process::CommandExt,
     process::{Command, Stdio},
@@ -172,21 +173,33 @@ const NOT_RUNNING: &str = "OpenCode is not running.";
 const SESSION_GONE: &str = "The session is gone. Push New.";
 // The largest number of items that OpenCode gives in one answer. Tool steps are items also.
 const ITEM_LIMIT: usize = 200;
+// A subagent can start a subagent. The search for the root session stops after this many steps.
+const FAMILY_DEPTH: usize = 6;
+// The limits for the text of a permission request.
+const NAME_LIMIT: usize = 60;
+const RESOURCE_LIMIT: usize = 300;
+const RESOURCE_COUNT: usize = 20;
 
 // The address and the password of the service, kept in memory between the calls. A poll each
 // second must not start WSL each second. The values are not written to disk, and they are
 // read again after a connection error or a refused password.
 #[derive(Default)]
-pub struct Connection(Mutex<Option<Service>>);
+pub struct Connection {
+    service: Mutex<Option<Service>>,
+    // The sessions that were read: their parent, their agent and their folder. OpenCode does
+    // not change the parent of a session, so each session is read one time only.
+    sessions: Mutex<HashMap<String, SessionLink>>,
+}
 
 impl Connection {
     pub fn clear(&self) {
-        *self.0.lock().unwrap() = None;
+        *self.service.lock().unwrap() = None;
+        self.sessions.lock().unwrap().clear();
     }
 
     async fn service(&self, fresh: bool) -> Result<Service, String> {
         if !fresh {
-            if let Some(service) = self.0.lock().unwrap().clone() {
+            if let Some(service) = self.service.lock().unwrap().clone() {
                 return Ok(service);
             }
         }
@@ -194,7 +207,7 @@ impl Connection {
             .await
             .map_err(|_| "WSL did not answer.".to_string())??;
         let service = parse_service(&raw)?;
-        *self.0.lock().unwrap() = Some(service.clone());
+        *self.service.lock().unwrap() = Some(service.clone());
         Ok(service)
     }
 }
@@ -385,6 +398,96 @@ pub struct Conversation {
     pub idle: String,
     // Why the agent stopped, when the status is "failed".
     pub error: String,
+    // The permission requests that wait for an answer of the user, in this session and in
+    // the sessions of its subagents.
+    pub permissions: Vec<Permission>,
+    // A subagent of this session works now.
+    pub subagents: bool,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Permission {
+    pub id: String,
+    // What the agent wants to do, for example "shell".
+    pub action: String,
+    // The commands or the paths, for example the shell commands.
+    pub resources: Vec<String>,
+    // The number of resources that are not in the list, because the list was too long.
+    pub more: usize,
+    // The subagent that asks. Empty if the agent of the session itself asks.
+    pub agent: String,
+}
+
+// What is known about a session.
+#[derive(Clone, Debug, PartialEq)]
+struct SessionLink {
+    parent: Option<String>,
+    agent: String,
+    directory: String,
+}
+
+// The answer to the question "is this session the root session or one of its subagent sessions?".
+#[derive(Debug, PartialEq)]
+enum Family {
+    Yes,
+    No,
+    // This session must be read first.
+    Unknown(String),
+}
+
+// Follows the parents of a session upward. A subagent can start a subagent, so the root can
+// be some steps away.
+fn family(sessions: &HashMap<String, SessionLink>, id: &str, root: &str) -> Family {
+    let mut current = id.to_string();
+    for _ in 0..=FAMILY_DEPTH {
+        if current == root {
+            return Family::Yes;
+        }
+        match sessions.get(&current) {
+            None => return Family::Unknown(current),
+            Some(link) => match &link.parent {
+                None => return Family::No,
+                Some(parent) => current = parent.clone(),
+            },
+        }
+    }
+    Family::No
+}
+
+fn cut(text: &str, limit: usize) -> String {
+    text.chars().take(limit).collect()
+}
+
+// Makes the small form of a permission request for the page.
+fn map_permission(request: &Value, agent: &str) -> Permission {
+    let resources: Vec<&str> = request["resources"]
+        .as_array()
+        .map(|list| list.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    Permission {
+        id: cut(request["id"].as_str().unwrap_or_default(), NAME_LIMIT),
+        action: cut(request["action"].as_str().unwrap_or_default(), NAME_LIMIT),
+        resources: resources
+            .iter()
+            .take(RESOURCE_COUNT)
+            .map(|text| cut(text, RESOURCE_LIMIT))
+            .collect(),
+        more: resources.len().saturating_sub(RESOURCE_COUNT),
+        agent: cut(agent, NAME_LIMIT),
+    }
+}
+
+// Encodes a folder for the query of a request. Only letters, digits and "-._~/" stay.
+fn encode_path(path: &str) -> String {
+    let mut encoded = String::new();
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
 }
 
 // Makes the small form for the page from the items of OpenCode, which come newest first.
@@ -476,7 +579,100 @@ fn map_conversation(items: &[Value], active: bool) -> Conversation {
         activity,
         idle,
         error,
+        permissions: Vec::new(),
+        subagents: false,
     }
+}
+
+// Reads a session, or takes it from the memory.
+async fn session_link(connection: &Connection, id: &str) -> Result<SessionLink, Failure> {
+    if let Some(link) = connection.sessions.lock().unwrap().get(id) {
+        return Ok(link.clone());
+    }
+    let path = format!("/api/session/{id}");
+    let answer = call(connection, reqwest::Method::GET, &path, None).await?;
+    let data = &answer["data"];
+    // Only an answer that is this session is kept: a wrong entry would stay in the memory.
+    if data["id"].as_str() != Some(id) {
+        return Err(Failure::Other(
+            "The answer of OpenCode cannot be read.".into(),
+        ));
+    }
+    let link = SessionLink {
+        parent: data["parentID"]
+            .as_str()
+            .filter(|parent| is_session_id(parent))
+            .map(str::to_string),
+        agent: data["agent"].as_str().unwrap_or_default().to_string(),
+        directory: data["location"]["directory"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+    };
+    connection
+        .sessions
+        .lock()
+        .unwrap()
+        .insert(id.to_string(), link.clone());
+    Ok(link)
+}
+
+// Says if the session is the root session or one of its subagent sessions. A session that
+// cannot be read is not in the family: an error here must not stop the conversation.
+async fn in_family(connection: &Connection, id: &str, root: &str) -> bool {
+    if !is_session_id(id) {
+        return false;
+    }
+    for _ in 0..=FAMILY_DEPTH {
+        let answer = family(&connection.sessions.lock().unwrap(), id, root);
+        match answer {
+            Family::Yes => return true,
+            Family::No => return false,
+            Family::Unknown(unknown) => {
+                if session_link(connection, &unknown).await.is_err() {
+                    return false;
+                }
+            }
+        }
+    }
+    false
+}
+
+// The permission requests of the session and of its subagent sessions that wait for an answer.
+// A failure gives an empty list: the conversation must show also without this part.
+async fn pending_permissions(
+    connection: &Connection,
+    session: &str,
+    folder: &str,
+) -> Vec<Permission> {
+    let path = format!(
+        "/api/permission/request?location[directory]={}",
+        encode_path(folder)
+    );
+    let Ok(answer) = call(connection, reqwest::Method::GET, &path, None).await else {
+        return Vec::new();
+    };
+    let mut permissions = Vec::new();
+    for request in answer["data"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        let owner = request["sessionID"].as_str().unwrap_or_default();
+        if !in_family(connection, owner, session).await {
+            continue;
+        }
+        let agent = if owner == session {
+            String::new()
+        } else {
+            session_link(connection, owner)
+                .await
+                .map(|link| link.agent)
+                .unwrap_or_default()
+        };
+        permissions.push(map_permission(request, &agent));
+    }
+    permissions
 }
 
 // Reads the conversation of a session.
@@ -484,9 +680,9 @@ pub async fn conversation(connection: &Connection, session: &str) -> Result<Conv
     if !is_session_id(session) {
         return Err(SESSION_GONE.into());
     }
-    // The two reads are not one snapshot. The active list comes first: if the agent stops
-    // between the reads, the result says "working" one time too many, and the next read
-    // corrects it. The other order would say "done" without the last text.
+    // The reads are not one snapshot. The active list comes first and the messages come last:
+    // if the agent stops between the reads, the result says "working" one time too many, and
+    // the next read corrects it. The other order would say "done" without the last text.
     let active = call(
         connection,
         reqwest::Method::GET,
@@ -495,19 +691,38 @@ pub async fn conversation(connection: &Connection, session: &str) -> Result<Conv
     )
     .await
     .map_err(|failure| failure.text())?;
+    let active = active["data"].as_object().cloned().unwrap_or_default();
+
+    let folder = match session_link(connection, session).await {
+        Ok(link) => link.directory,
+        Err(failure) if failure.is_missing_session() => return Err(SESSION_GONE.into()),
+        Err(failure) => return Err(failure.text()),
+    };
+    let permissions = pending_permissions(connection, session, &folder).await;
+    let mut subagents = false;
+    for id in active.keys().filter(|id| id.as_str() != session) {
+        if in_family(connection, id, session).await {
+            subagents = true;
+            break;
+        }
+    }
+
     let path = format!("/api/session/{session}/message?limit={ITEM_LIMIT}");
     let items = match call(connection, reqwest::Method::GET, &path, None).await {
         Ok(answer) => answer,
         Err(failure) if failure.is_missing_session() => return Err(SESSION_GONE.into()),
         Err(failure) => return Err(failure.text()),
     };
-    Ok(map_conversation(
+    let mut conversation = map_conversation(
         items["data"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default(),
-        active["data"].get(session).is_some(),
-    ))
+        active.contains_key(session),
+    );
+    conversation.permissions = permissions;
+    conversation.subagents = subagents;
+    Ok(conversation)
 }
 
 #[cfg(test)]
@@ -787,12 +1002,170 @@ mod tests {
     #[test]
     fn the_connection_forgets_the_password_when_it_is_cleared() {
         let connection = Connection::default();
-        *connection.0.lock().unwrap() = Some(Service {
+        *connection.service.lock().unwrap() = Some(Service {
             url: "http://127.0.0.1:1".into(),
             password: "secret".into(),
         });
+        connection
+            .sessions
+            .lock()
+            .unwrap()
+            .insert("ses_a".into(), link(None, "", "/p"));
         connection.clear();
-        assert!(connection.0.lock().unwrap().is_none());
+        assert!(connection.service.lock().unwrap().is_none());
+        assert!(connection.sessions.lock().unwrap().is_empty());
+    }
+
+    fn link(parent: Option<&str>, agent: &str, directory: &str) -> SessionLink {
+        SessionLink {
+            parent: parent.map(str::to_string),
+            agent: agent.into(),
+            directory: directory.into(),
+        }
+    }
+
+    #[test]
+    fn a_session_is_in_the_family_of_its_parents() {
+        let mut sessions = HashMap::new();
+        sessions.insert("ses_root".to_string(), link(None, "", "/p"));
+        sessions.insert(
+            "ses_child".to_string(),
+            link(Some("ses_root"), "suka", "/p"),
+        );
+        sessions.insert(
+            "ses_grand".to_string(),
+            link(Some("ses_child"), "sulize", "/p"),
+        );
+        sessions.insert("ses_other".to_string(), link(None, "", "/p"));
+        sessions.insert(
+            "ses_otherchild".to_string(),
+            link(Some("ses_other"), "x", "/p"),
+        );
+        sessions.insert(
+            "ses_orphan".to_string(),
+            link(Some("ses_notread"), "x", "/p"),
+        );
+
+        assert_eq!(family(&sessions, "ses_root", "ses_root"), Family::Yes);
+        assert_eq!(family(&sessions, "ses_child", "ses_root"), Family::Yes);
+        assert_eq!(family(&sessions, "ses_grand", "ses_root"), Family::Yes);
+        assert_eq!(family(&sessions, "ses_other", "ses_root"), Family::No);
+        assert_eq!(family(&sessions, "ses_otherchild", "ses_root"), Family::No);
+        // The parent is not the child of its child.
+        assert_eq!(family(&sessions, "ses_root", "ses_child"), Family::No);
+        assert_eq!(
+            family(&sessions, "ses_new", "ses_root"),
+            Family::Unknown("ses_new".into())
+        );
+        assert_eq!(
+            family(&sessions, "ses_orphan", "ses_root"),
+            Family::Unknown("ses_notread".into())
+        );
+    }
+
+    #[test]
+    fn the_family_search_stops_in_a_loop_and_in_a_long_chain() {
+        let mut sessions = HashMap::new();
+        sessions.insert("ses_a".to_string(), link(Some("ses_b"), "", "/p"));
+        sessions.insert("ses_b".to_string(), link(Some("ses_a"), "", "/p"));
+        assert_eq!(family(&sessions, "ses_a", "ses_root"), Family::No);
+
+        let mut chain = HashMap::new();
+        for n in 0..FAMILY_DEPTH + 3 {
+            let parent = if n == 0 {
+                "ses_root".to_string()
+            } else {
+                format!("ses_{}", n - 1)
+            };
+            chain.insert(format!("ses_{n}"), link(Some(&parent), "", "/p"));
+        }
+        assert_eq!(
+            family(&chain, &format!("ses_{}", FAMILY_DEPTH - 1), "ses_root"),
+            Family::Yes
+        );
+        assert_eq!(
+            family(&chain, &format!("ses_{}", FAMILY_DEPTH + 2), "ses_root"),
+            Family::No
+        );
+    }
+
+    #[test]
+    fn a_permission_request_becomes_a_short_form() {
+        let request = json!({
+            "id": "per_1",
+            "sessionID": "ses_child",
+            "action": "shell",
+            "resources": ["cat MEMORY.md 2>/dev/null", "echo \"NO_MEMORY\""],
+            "save": ["cat *"],
+            "metadata": { "secret": "not for the page" }
+        });
+        assert_eq!(
+            map_permission(&request, "Bed_suka"),
+            Permission {
+                id: "per_1".into(),
+                action: "shell".into(),
+                resources: vec![
+                    "cat MEMORY.md 2>/dev/null".into(),
+                    "echo \"NO_MEMORY\"".into()
+                ],
+                more: 0,
+                agent: "Bed_suka".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_long_permission_request_is_cut() {
+        let many: Vec<String> = (0..RESOURCE_COUNT + 5)
+            .map(|n| format!("command {n}"))
+            .collect();
+        let request = json!({ "id": "per_1", "action": "a".repeat(500), "resources": many });
+        let permission = map_permission(&request, &"b".repeat(500));
+        assert_eq!(permission.resources.len(), RESOURCE_COUNT);
+        assert_eq!(permission.more, 5);
+        assert_eq!(permission.action.chars().count(), NAME_LIMIT);
+        assert_eq!(permission.agent.chars().count(), NAME_LIMIT);
+
+        let long = json!({ "id": "per_2", "action": "shell", "resources": ["x".repeat(1000)] });
+        assert_eq!(
+            map_permission(&long, "").resources[0].chars().count(),
+            RESOURCE_LIMIT
+        );
+        // A request with no resources is still a request.
+        let empty = map_permission(&json!({ "id": "per_3", "action": "edit" }), "");
+        assert!(empty.resources.is_empty());
+        assert_eq!(empty.more, 0);
+    }
+
+    #[test]
+    fn the_folder_is_encoded_for_a_query() {
+        assert_eq!(
+            encode_path("/home/you/my-project_1.0"),
+            "/home/you/my-project_1.0"
+        );
+        assert_eq!(
+            encode_path("/home/you/my project"),
+            "/home/you/my%20project"
+        );
+        assert_eq!(encode_path("/a&b=c#d?e"), "/a%26b%3Dc%23d%3Fe");
+        assert_eq!(encode_path("/ä"), "/%C3%A4");
+    }
+
+    // Reads the conversation of a session that exists. Run it by hand: set LACUNA_TEST_SESSION,
+    // then `cargo test -- --ignored live_conversation --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_conversation() {
+        let session = std::env::var("LACUNA_TEST_SESSION").expect("LACUNA_TEST_SESSION");
+        let connection = Connection::default();
+        let now = tauri::async_runtime::block_on(conversation(&connection, &session)).unwrap();
+        println!(
+            "status={} subagents={} messages={} permissions={:?}",
+            now.status,
+            now.subagents,
+            now.messages.len(),
+            now.permissions
+        );
     }
 
     // A real conversation. It makes one session in the OpenCode of this computer. Run it by hand:

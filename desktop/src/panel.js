@@ -28,8 +28,18 @@ let sending = false;
 let agentError = "";
 // The session of OpenCode that the next prompt goes to. null makes a new session.
 let sessionId = null;
-// The conversation from the backend: { messages, status, activity, idle, error }.
-let chat = { messages: [], status: "done", activity: "", idle: "", error: "" };
+// The conversation from the backend:
+// { messages, status, activity, idle, error, permissions, subagents }.
+const EMPTY_CHAT = {
+  messages: [],
+  status: "done",
+  activity: "",
+  idle: "",
+  error: "",
+  permissions: [],
+  subagents: false,
+};
+let chat = EMPTY_CHAT;
 // Prompts that were sent, but that OpenCode did not put into the conversation yet.
 let pendingPrompts = [];
 // The agent works, or a prompt was sent and the agent did not start yet.
@@ -46,6 +56,44 @@ let ranSinceSend = false;
 let keepMode = false;
 // The content of the conversation at the last render.
 let chatShown = "";
+// The ids of the permission requests that the conversation showed at the last render.
+let noticed = [];
+
+// The agent, or one of its subagents, waits for a permission of the user.
+function waiting() {
+  return chat.permissions.length > 0;
+}
+
+// The text of the permission requests. The user answers them in OpenCode.
+function permissionNotice() {
+  const notice = document.createElement("div");
+  notice.className = "chat-notice";
+  const title = document.createElement("strong");
+  title.textContent = "Permission required";
+  notice.append(title);
+  for (const request of chat.permissions) {
+    const head = document.createElement("div");
+    head.textContent = request.agent ? `${request.action} (${request.agent}):` : `${request.action}:`;
+    notice.append(head);
+    for (const resource of request.resources) {
+      const line = document.createElement("div");
+      line.className = "resource";
+      line.textContent = `- ${resource}`;
+      notice.append(line);
+    }
+    if (request.more > 0) {
+      const more = document.createElement("div");
+      more.className = "resource";
+      more.textContent = `- and ${request.more} more`;
+      notice.append(more);
+    }
+  }
+  const hint = document.createElement("div");
+  hint.className = "hint";
+  hint.textContent = "Answer in OpenCode.";
+  notice.append(hint);
+  return notice;
+}
 
 function renderColors() {
   colorsEl.replaceChildren(
@@ -149,7 +197,11 @@ function renderChat(toBottom = false) {
   const atBottom = chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 8;
   const shown = [...chat.messages, ...pendingPrompts];
   // Without a change, the elements stay, so that a text selection of the user stays also.
-  const content = JSON.stringify([shown, working, chat.activity]);
+  const content = JSON.stringify([shown, working, chat.activity, chat.permissions]);
+  // A new permission request must be seen, so the view goes to it.
+  const requests = chat.permissions.map((request) => request.id);
+  if (requests.some((id) => !noticed.includes(id))) toBottom = true;
+  noticed = requests;
   if (content === chatShown) {
     if (toBottom) chatEl.scrollTop = chatEl.scrollHeight;
     return;
@@ -163,7 +215,9 @@ function renderChat(toBottom = false) {
       return item;
     })
   );
-  if (working) {
+  if (waiting()) {
+    chatEl.append(permissionNotice());
+  } else if (working) {
     const status = document.createElement("div");
     status.className = "chat-status";
     status.textContent = chat.activity ? `Working… (${chat.activity})` : "Working…";
@@ -186,6 +240,8 @@ async function pollOnce() {
     const next = await invoke("opencode_conversation", { session });
     // The user started a new session or left the conversation during the call.
     if (session !== sessionId) return;
+    // A subagent worked or a request waited at the last read.
+    const busyBefore = chat.subagents || chat.permissions.length > 0;
     chat = next;
     pendingPrompts = pendingPrompts.filter(
       (prompt) => !next.messages.some((message) => message.id === prompt.id)
@@ -195,7 +251,16 @@ async function pollOnce() {
     const started = next.idle !== idleAtSend;
     const late = Date.now() - sentAt > START_LIMIT_MS;
     if (next.status === "working") ranSinceSend = true;
-    working = next.status === "working" || (!started && !late);
+    // The turn is not complete while a subagent works or a permission request waits. A
+    // subagent can ask for a permission after the agent of the session stopped.
+    working =
+      next.status === "working" ||
+      next.subagents ||
+      next.permissions.length > 0 ||
+      // One read with no work is not the end: after an answer to a request, or between a
+      // subagent and the agent of the session, a read can see nothing for a moment.
+      busyBefore ||
+      (!started && !late);
     // A new "stopped" item means that OpenCode has all prompts of this turn.
     if (started) pendingPrompts = [];
     if (!working) {
@@ -248,7 +313,7 @@ function newSession() {
   if (sending) return;
   stopPoll();
   sessionId = null;
-  chat = { messages: [], status: "done", activity: "", idle: "", error: "" };
+  chat = EMPTY_CHAT;
   pendingPrompts = [];
   working = false;
   agentError = "";
@@ -271,9 +336,14 @@ function renderMode() {
   listButton.hidden = agentMode;
 
   modeLabel.hidden = !agentMode;
-  modeLabel.textContent = agentError || (sending ? "Sending…" : "OpenCode");
+  // The order: an error, then a send in progress, then a permission request.
+  const attention = !agentError && !sending && waiting();
+  if (agentError) modeLabel.textContent = agentError;
+  else if (sending) modeLabel.textContent = "Sending…";
+  else modeLabel.textContent = attention ? "Permission required" : "OpenCode";
   modeLabel.title = agentError;
   modeLabel.classList.toggle("failed", agentError !== "");
+  modeLabel.classList.toggle("attention", attention);
 
   newButton.hidden = !agentMode || sessionId === null;
   newButton.disabled = sending;
@@ -319,7 +389,7 @@ async function load() {
     agentMode = false;
     agentError = "";
     sessionId = null;
-    chat = { messages: [], status: "done", activity: "", idle: "", error: "" };
+    chat = EMPTY_CHAT;
     pendingPrompts = [];
     working = false;
   }
