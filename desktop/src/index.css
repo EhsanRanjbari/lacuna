@@ -323,7 +323,8 @@ kbd {
 
 /* A small arrow shows that the word opens and closes the fields. */
 #opencode-label::after {
-  content: "›";
+  /* The empty text after the slash keeps the arrow out of the name that a screen reader reads. */
+  content: "›" / "";
   display: inline-block;
   margin-left: 5px;
   transition: transform 0.12s;

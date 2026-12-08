@@ -44,6 +44,11 @@ let opencodeOpen = false;
 let opencodeMessage = "";
 // The last save failed. The fields then keep the text of the user, not the stored values.
 let opencodeInvalid = false;
+// The folder and the model of the save that was refused last.
+let opencodeRefused = null;
+// The number of times that the user closed the fields. A save that started before a close
+// must not open the fields again with its error.
+let opencodeCloses = 0;
 
 function renderColors() {
   colorsEl.replaceChildren(
@@ -236,11 +241,13 @@ function renderOpencode() {
 
 // Stores the settings. Returns true when the backend accepted them.
 async function saveOpencode(next) {
+  const closes = opencodeCloses;
   try {
     await invoke("set_opencode_settings", next);
     opencode = next;
     opencodeMessage = "";
     opencodeInvalid = false;
+    opencodeRefused = null;
     // After the setup, the fields stay open, so that the user can also give the model.
     if (next.enabled && opencodeSetup) {
       opencodeSetup = false;
@@ -249,23 +256,48 @@ async function saveOpencode(next) {
     renderOpencode();
     return true;
   } catch (error) {
+    if (closes !== opencodeCloses) return false;
     opencodeMessage = String(error);
     opencodeInvalid = true;
+    opencodeRefused = next;
     renderOpencode();
     return false;
   }
 }
 
+// A press on one of the two buttons of the row must not move the focus out of one of the two
+// fields. If it did, the field would save first, and the click would then act on a state that
+// the user did not see. The focus of other elements moves as usual, for example to stop the
+// shortcut record mode.
+function keepFieldFocus(event) {
+  if (opencodeFieldsEl.contains(document.activeElement)) event.preventDefault();
+}
+
 // A click on the word "OpenCode" opens and closes the two fields.
-opencodeLabelEl.addEventListener("click", () => {
-  const open = opencodeFieldsEl.hidden;
-  opencodeOpen = open;
-  if (!open) {
-    // A close also ends the setup and discards a value that was refused.
-    opencodeSetup = false;
-    opencodeInvalid = false;
-    opencodeMessage = "";
+opencodeLabelEl.addEventListener("mousedown", keepFieldFocus);
+
+opencodeLabelEl.addEventListener("click", async () => {
+  if (opencodeFieldsEl.hidden) {
+    opencodeOpen = true;
+    renderOpencode();
+    return;
   }
+  // Text that the user changed is saved before the close. If it is refused, the fields stay
+  // open with the message. A second click then discards the refused text.
+  const fields = opencodeFields(opencode.enabled || opencodeSetup);
+  const changed = fields.folder !== opencode.folder || fields.model !== opencode.model;
+  const refused =
+    opencodeRefused !== null &&
+    fields.folder === opencodeRefused.folder &&
+    fields.model === opencodeRefused.model;
+  if (changed && !refused && !(await saveOpencode(fields))) return;
+
+  opencodeCloses += 1;
+  opencodeOpen = false;
+  opencodeSetup = false;
+  opencodeInvalid = false;
+  opencodeRefused = null;
+  opencodeMessage = "";
   renderOpencode();
 });
 
@@ -278,18 +310,15 @@ function opencodeFields(enabled) {
   };
 }
 
-// A press on the button must not move the focus out of one of the two fields. If it did, the
-// field would save first, and the click would then read the new state and change it back.
-// The focus of other elements moves as usual, for example to stop the shortcut record mode.
-opencodeToggleEl.addEventListener("mousedown", (event) => {
-  if (opencodeFieldsEl.contains(document.activeElement)) event.preventDefault();
-});
+opencodeToggleEl.addEventListener("mousedown", keepFieldFocus);
 
 opencodeToggleEl.addEventListener("click", async () => {
   if (opencode.enabled) {
     // "Turn off" must always work, so it uses the stored values and not the text of the fields.
+    opencodeCloses += 1;
     opencodeSetup = false;
     opencodeInvalid = false;
+    opencodeRefused = null;
     opencodeOpen = false;
     await saveOpencode({ ...opencode, enabled: false });
     return;
