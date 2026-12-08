@@ -216,11 +216,14 @@ window.addEventListener("blur", () => stopRecording());
 function renderOpencode() {
   opencodeStateEl.textContent = opencode.enabled ? "On" : "Off";
   opencodeToggleEl.textContent = opencode.enabled ? "Turn off" : "Turn on";
-  opencodeFieldsEl.hidden = !opencode.enabled && !opencodeSetup;
+  const hidden = !opencode.enabled && !opencodeSetup;
+  opencodeFieldsEl.hidden = hidden;
   // A field that the user is typing in, or that has a value that was refused, must not change.
+  // A hidden field can still have the focus for a moment, but the user is not typing in it.
+  const inUse = (field) => !hidden && document.activeElement === field;
   if (!opencodeInvalid) {
-    if (document.activeElement !== opencodeFolderEl) opencodeFolderEl.value = opencode.folder;
-    if (document.activeElement !== opencodeModelEl) opencodeModelEl.value = opencode.model;
+    if (!inUse(opencodeFolderEl)) opencodeFolderEl.value = opencode.folder;
+    if (!inUse(opencodeModelEl)) opencodeModelEl.value = opencode.model;
   }
   opencodeMessageEl.textContent = opencodeMessage;
   opencodeMessageEl.hidden = !opencodeMessage;
