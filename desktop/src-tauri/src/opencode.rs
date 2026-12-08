@@ -1,8 +1,10 @@
-//! Sends a prompt to a new session of OpenCode, which runs in WSL on the same computer.
+//! Sends prompts to a session of OpenCode, which runs in WSL on the same computer, and reads
+//! the conversation of that session.
 //!
 //! The service of OpenCode writes its address and its password into a file in WSL at each start.
-//! This module reads that file at each send. The password is used for the requests of that send
-//! only. It is not stored, not logged, and not given to the page.
+//! This module reads that file and keeps the two values in memory while the program runs, or
+//! until the user switches the function off. The password is not written to a file, not logged,
+//! and not given to the page.
 
 use std::{
     io::Read,
@@ -482,12 +484,9 @@ pub async fn conversation(connection: &Connection, session: &str) -> Result<Conv
     if !is_session_id(session) {
         return Err(SESSION_GONE.into());
     }
-    let path = format!("/api/session/{session}/message?limit={ITEM_LIMIT}");
-    let items = match call(connection, reqwest::Method::GET, &path, None).await {
-        Ok(answer) => answer,
-        Err(failure) if failure.is_missing_session() => return Err(SESSION_GONE.into()),
-        Err(failure) => return Err(failure.text()),
-    };
+    // The two reads are not one snapshot. The active list comes first: if the agent stops
+    // between the reads, the result says "working" one time too many, and the next read
+    // corrects it. The other order would say "done" without the last text.
     let active = call(
         connection,
         reqwest::Method::GET,
@@ -496,6 +495,12 @@ pub async fn conversation(connection: &Connection, session: &str) -> Result<Conv
     )
     .await
     .map_err(|failure| failure.text())?;
+    let path = format!("/api/session/{session}/message?limit={ITEM_LIMIT}");
+    let items = match call(connection, reqwest::Method::GET, &path, None).await {
+        Ok(answer) => answer,
+        Err(failure) if failure.is_missing_session() => return Err(SESSION_GONE.into()),
+        Err(failure) => return Err(failure.text()),
+    };
     Ok(map_conversation(
         items["data"]
             .as_array()

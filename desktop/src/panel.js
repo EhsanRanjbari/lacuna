@@ -39,6 +39,13 @@ let pollBusy = false;
 // The values at the last send: the id of the newest "stopped" item, and the time.
 let idleAtSend = "";
 let sentAt = 0;
+// The agent was seen at work after the last send.
+let ranSinceSend = false;
+// A send failed while the panel was hidden. The next open then stays in the OpenCode mode,
+// so that the user sees the error and the text.
+let keepMode = false;
+// The content of the conversation at the last render.
+let chatShown = "";
 
 function renderColors() {
   colorsEl.replaceChildren(
@@ -124,6 +131,11 @@ notesEl.addEventListener("mouseup", (event) => {
   if (window.getSelection().isCollapsed) text.focus();
 });
 
+// The same rule for the conversation.
+chatEl.addEventListener("mouseup", () => {
+  if (window.getSelection().isCollapsed) text.focus();
+});
+
 // An edit or a delete in the list changes the notes. Read them again while the list is open.
 listen("data-changed", async () => {
   if (view !== "list") return;
@@ -136,6 +148,13 @@ function renderChat(toBottom = false) {
   // Stay at the bottom only if the user is there, so that older text can be read during an update.
   const atBottom = chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 8;
   const shown = [...chat.messages, ...pendingPrompts];
+  // Without a change, the elements stay, so that a text selection of the user stays also.
+  const content = JSON.stringify([shown, working, chat.activity]);
+  if (content === chatShown) {
+    if (toBottom) chatEl.scrollTop = chatEl.scrollHeight;
+    return;
+  }
+  chatShown = content;
   chatEl.replaceChildren(
     ...shown.map((message) => {
       const item = document.createElement("div");
@@ -175,11 +194,20 @@ async function pollOnce() {
     // does not work and a new "stopped" item is there.
     const started = next.idle !== idleAtSend;
     const late = Date.now() - sentAt > START_LIMIT_MS;
+    if (next.status === "working") ranSinceSend = true;
     working = next.status === "working" || (!started && !late);
+    // A new "stopped" item means that OpenCode has all prompts of this turn.
+    if (started) pendingPrompts = [];
     if (!working) {
       stopPoll();
-      if (next.status === "failed") agentError = next.error;
-      else if (!started && sentAt) agentError = "OpenCode did not start the agent.";
+      // An error that shows already, for example of a send, stays.
+      if (agentError) {
+        // Keep it.
+      } else if (next.status === "failed") {
+        agentError = next.error;
+      } else if (!started && sentAt && !ranSinceSend) {
+        agentError = "OpenCode did not start the agent.";
+      }
     }
     renderChat();
     renderMode();
@@ -210,6 +238,7 @@ function showChat() {
   // No send is in progress here, so the status from OpenCode decides.
   idleAtSend = "";
   sentAt = 0;
+  ranSinceSend = false;
   setView("chat").then(() => renderChat(true));
   startPoll();
 }
@@ -274,7 +303,13 @@ async function load() {
   stopPoll();
   // Each open starts in the note mode, so that a note cannot go to an agent by accident.
   // A send that is in progress, or that failed while the panel was hidden, stays visible.
-  if (!sending && !agentError) agentMode = false;
+  // An error of the agent or of the poll does not keep the mode: it shows again with the
+  // conversation.
+  if (!sending && !keepMode) {
+    agentMode = false;
+    agentError = "";
+  }
+  keepMode = false;
   renderMode();
   const data = await invoke("get_data");
   color = data.color || COLORS[0];
@@ -308,6 +343,7 @@ async function sendPrompt() {
     pendingPrompts.push({ id: result.message, role: "user", text: sent.trim() });
     idleAtSend = chat.idle;
     sentAt = Date.now();
+    ranSinceSend = false;
     working = true;
     // If the user changed the text during the send, the new text stays.
     if (text.value === sent) text.value = "";
@@ -316,6 +352,7 @@ async function sendPrompt() {
     startPoll();
   } catch (error) {
     agentError = String(error);
+    keepMode = !document.hasFocus();
   } finally {
     sending = false;
     renderMode();
