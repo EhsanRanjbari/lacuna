@@ -56,8 +56,8 @@ let ranSinceSend = false;
 let keepMode = false;
 // The content of the conversation at the last render.
 let chatShown = "";
-// The permission requests that the conversation showed already.
-let noticed = "";
+// The ids of the permission requests that the conversation showed at the last render.
+let noticed = [];
 
 // The agent, or one of its subagents, waits for a permission of the user.
 function waiting() {
@@ -199,8 +199,8 @@ function renderChat(toBottom = false) {
   // Without a change, the elements stay, so that a text selection of the user stays also.
   const content = JSON.stringify([shown, working, chat.activity, chat.permissions]);
   // A new permission request must be seen, so the view goes to it.
-  const requests = chat.permissions.map((request) => request.id).join(",");
-  if (requests && requests !== noticed) toBottom = true;
+  const requests = chat.permissions.map((request) => request.id);
+  if (requests.some((id) => !noticed.includes(id))) toBottom = true;
   noticed = requests;
   if (content === chatShown) {
     if (toBottom) chatEl.scrollTop = chatEl.scrollHeight;
@@ -240,6 +240,8 @@ async function pollOnce() {
     const next = await invoke("opencode_conversation", { session });
     // The user started a new session or left the conversation during the call.
     if (session !== sessionId) return;
+    // A subagent worked or a request waited at the last read.
+    const busyBefore = chat.subagents || chat.permissions.length > 0;
     chat = next;
     pendingPrompts = pendingPrompts.filter(
       (prompt) => !next.messages.some((message) => message.id === prompt.id)
@@ -255,6 +257,9 @@ async function pollOnce() {
       next.status === "working" ||
       next.subagents ||
       next.permissions.length > 0 ||
+      // One read with no work is not the end: after an answer to a request, or between a
+      // subagent and the agent of the session, a read can see nothing for a moment.
+      busyBefore ||
       (!started && !late);
     // A new "stopped" item means that OpenCode has all prompts of this turn.
     if (started) pendingPrompts = [];

@@ -592,6 +592,12 @@ async fn session_link(connection: &Connection, id: &str) -> Result<SessionLink, 
     let path = format!("/api/session/{id}");
     let answer = call(connection, reqwest::Method::GET, &path, None).await?;
     let data = &answer["data"];
+    // Only an answer that is this session is kept: a wrong entry would stay in the memory.
+    if data["id"].as_str() != Some(id) {
+        return Err(Failure::Other(
+            "The answer of OpenCode cannot be read.".into(),
+        ));
+    }
     let link = SessionLink {
         parent: data["parentID"]
             .as_str()
