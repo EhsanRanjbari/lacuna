@@ -372,6 +372,20 @@ async fn opencode_conversation(
     opencode::conversation(&connection, &session).await
 }
 
+// Answers a permission request of the agent: "once", "always" or "reject".
+#[tauri::command]
+async fn reply_to_opencode_permission(
+    window: WebviewWindow,
+    store: State<'_, Store>,
+    connection: State<'_, opencode::Connection>,
+    session: String,
+    request: String,
+    decision: String,
+) -> Result<(), String> {
+    opencode_settings(&window, &store)?;
+    opencode::reply(&connection, &session, &request, &decision).await
+}
+
 #[tauri::command]
 fn hide_panel(app: AppHandle) {
     if let Some(panel) = app.get_webview_window("panel") {
@@ -538,6 +552,7 @@ fn main() {
             set_opencode_settings,
             send_to_opencode,
             opencode_conversation,
+            reply_to_opencode_permission,
             hide_panel
         ])
         .run(tauri::generate_context!())

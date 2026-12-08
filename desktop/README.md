@@ -39,7 +39,13 @@ The panel stays open, becomes taller, and shows the conversation: your prompts a
 What to know:
 
 - The answers show as plain text. The panel shows the text of the newest 200 items of the session, and tool steps are items also.
-- The agent works in the folder of the setting, with the permissions that OpenCode has there. If the agent, or one of its subagents, asks for a permission, the conversation shows "Permission required" with the commands or the paths. Answer in OpenCode: the panel has no buttons for this. The notice shows only while the conversation is open, and not for a session that was moved to a different folder. If the agent asks a question, the panel shows "Working…" until you answer in OpenCode.
+- The agent works in the folder of the setting, with the permissions that OpenCode has there. If the agent, or one of its subagents, asks for a permission, the conversation shows "Permission required" with the commands or the paths. Answer with the buttons below the request:
+
+  - **Allow once** permits this request only.
+  - **Always allow** permits it and stores a rule in OpenCode for the project, so that the same request is not asked again. The panel shows what the rule is. To remove a rule, use OpenCode.
+  - **Reject** refuses it.
+
+  Only a click answers. No key does, while the focus is in the text box. The buttons are locked for half a second after a request shows or moves. A request that is too long to show in full can only be rejected in the panel; permit it in OpenCode. The notice shows only while the conversation is open, and not for a session that was moved to a different folder. If the agent asks a question, the panel shows "Working…" until you answer in OpenCode.
 - Lacuna reads the address and the password of the OpenCode service from WSL and keeps them in its memory while it runs, or until you switch the function off. It does not write the password to a file.
 - OpenCode must be in the default WSL distribution. The interface of OpenCode that Lacuna uses is experimental, so an update of OpenCode can stop this function.
 
