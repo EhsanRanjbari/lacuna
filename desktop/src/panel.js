@@ -87,18 +87,21 @@ function buttonsLocked() {
 // Sends the answer of the user to OpenCode: "once", "always" or "reject".
 async function replyPermission(id, decision) {
   if (buttonsLocked() || replying.has(id) || !sessionId) return;
+  const session = sessionId;
   replying.add(id);
   agentError = "";
   renderChat();
   renderMode();
   try {
-    await invoke("reply_to_opencode_permission", { session: sessionId, request: id, decision });
+    await invoke("reply_to_opencode_permission", { session, request: id, decision });
+    // The user started a new session during the reply. The result is not for this state.
+    if (session !== sessionId) return;
     answered.add(id);
     // The agent continues now, so the conversation is read again.
     working = true;
     startPoll();
   } catch (error) {
-    agentError = String(error);
+    if (session === sessionId) agentError = String(error);
   } finally {
     replying.delete(id);
     renderChat();
@@ -273,7 +276,8 @@ function renderChat(toBottom = false) {
   const open = openRequests();
   const requests = open.map((request) => request.id);
   // A new permission request must be seen, so the view goes to it.
-  if (requests.some((id) => !noticed.includes(id))) toBottom = true;
+  const newRequest = requests.some((id) => !noticed.includes(id));
+  if (newRequest) toBottom = true;
   // When the requests change, the buttons can be at a new place. They are locked for a moment.
   if (requests.length > 0 && requests.join() !== noticed.join()) {
     lockedUntil = Date.now() + BUTTON_LOCK_MS;
@@ -290,7 +294,7 @@ function renderChat(toBottom = false) {
     buttonsLocked(),
   ]);
   if (content === chatShown) {
-    if (toBottom) chatEl.scrollTop = chatEl.scrollHeight;
+    if (toBottom) scrollChat(newRequest);
     return;
   }
   chatShown = content;
@@ -310,7 +314,20 @@ function renderChat(toBottom = false) {
     status.textContent = chat.activity ? `Working… (${chat.activity})` : "Working…";
     chatEl.append(status);
   }
-  if (toBottom || atBottom) chatEl.scrollTop = chatEl.scrollHeight;
+  if (toBottom || atBottom) scrollChat(newRequest);
+}
+
+// Moves the view to the end of the conversation. For a new permission request that is taller
+// than the view, it moves to the start of the request: the user must see the first command
+// before the answer buttons, which are at the end.
+function scrollChat(newRequest) {
+  const notice = chatEl.querySelector(".chat-notice");
+  if (newRequest && notice && notice.offsetHeight > chatEl.clientHeight) {
+    const top = notice.getBoundingClientRect().top - chatEl.getBoundingClientRect().top;
+    chatEl.scrollTop += top;
+  } else {
+    chatEl.scrollTop = chatEl.scrollHeight;
+  }
 }
 
 function stopPoll() {
@@ -395,7 +412,11 @@ function showChat() {
   idleAtSend = "";
   sentAt = 0;
   ranSinceSend = false;
-  setView("chat").then(() => renderChat(true));
+  setView("chat").then(() => {
+    // A request that shows again is new for the user, so the buttons are locked again.
+    noticed = [];
+    renderChat(true);
+  });
   startPoll();
 }
 
