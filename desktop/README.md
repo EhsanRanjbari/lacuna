@@ -28,13 +28,19 @@ To send a prompt:
 
 1. Open the panel with the shortcut. The panel always opens in the note mode.
 2. Click the prompt icon next to the list icon, or push `Ctrl+O`. The panel changes its color and shows "OpenCode".
-3. Write the prompt and push `Enter`. Lacuna makes a new session in OpenCode, sends the text and closes the panel.
+3. Write the prompt and push `Enter`. Lacuna makes a new session in OpenCode and sends the text.
+
+The panel stays open, becomes taller, and shows the conversation: your prompts and the text answers of the agent. While the agent works, a line shows "Working…" with the tool that runs. Lacuna reads the conversation again each second.
+
+- The next prompt goes to the same session. **New** starts a new session.
+- When the panel closes, the agent continues to work. Open the panel again and push `Ctrl+O` to see the conversation. A dot on the prompt icon shows that a conversation is there.
+- Lacuna forgets the session when it ends. The session stays in OpenCode.
 
 What to know:
 
-- The answer of the agent shows in OpenCode, not in Lacuna.
-- The agent works in the folder of the setting, with the permissions that OpenCode has there. If the agent asks for a permission, it waits until you answer in OpenCode.
-- Lacuna reads the address and the password of the OpenCode service from WSL at each send. It does not store the password.
+- The answers show as plain text. The panel shows the text of the newest 200 items of the session, and tool steps are items also.
+- The agent works in the folder of the setting, with the permissions that OpenCode has there. If the agent asks for a permission or asks a question, it waits until you answer in OpenCode. The panel shows "Working…" during that time.
+- Lacuna reads the address and the password of the OpenCode service from WSL and keeps them in its memory while it runs, or until you switch the function off. It does not write the password to a file.
 - OpenCode must be in the default WSL distribution. The interface of OpenCode that Lacuna uses is experimental, so an update of OpenCode can stop this function.
 
 ## Build (on Windows)

@@ -83,6 +83,7 @@ textarea::placeholder {
 .bar {
   display: flex;
   align-items: center;
+  gap: 8px;
   justify-content: space-between;
   margin-top: 9px;
 }
@@ -132,7 +133,45 @@ textarea::placeholder {
 }
 
 .tools {
+  flex: 1;
   min-width: 0;
+}
+
+/* A dot on the mode button: a conversation waits behind it. */
+#mode {
+  position: relative;
+}
+
+#mode.has-session::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3ecf8e;
+}
+
+#new-session {
+  flex: none;
+  padding: 5px 9px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#new-session[hidden] {
+  display: none;
+}
+
+#new-session:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 #mode-label {
@@ -230,5 +269,45 @@ textarea::placeholder {
   padding: 8px 0;
   font-size: 11px;
   text-align: center;
+  opacity: 0.7;
+}
+
+/* The conversation with OpenCode. It uses the same place as the list of notes. */
+#chat {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  margin: 10px 0 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, currentColor 35%, transparent) transparent;
+}
+
+.panel.list-above #chat {
+  margin: 0 0 10px;
+}
+
+#chat[hidden] {
+  display: none;
+}
+
+.message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.message.user {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 5px 9px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.chat-status {
+  font-size: 11px;
   opacity: 0.7;
 }
