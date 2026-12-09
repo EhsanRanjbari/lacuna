@@ -11,6 +11,10 @@ The Chrome extension in `chrome/` is not part of the releases.
 
 - An agent mode in the floating panel. It sends the text as a prompt to a session of OpenCode in WSL and shows the conversation: the prompts and the text answers of the agent. The mode is off until it is switched on in the notes window. When the agent or one of its subagents waits for a permission, the conversation shows the request with buttons to permit or reject it.
 
+### Fixed
+
+- The notes window was empty after the start of the program until the first change of the notes. The windows are now made after the program has read the notes.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

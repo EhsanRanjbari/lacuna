@@ -344,7 +344,16 @@ for (const field of [opencodeFolderEl, opencodeModelEl]) {
 }
 
 async function load() {
-  const [data, info] = await Promise.all([invoke("get_data"), invoke("get_shortcut")]);
+  let data;
+  let info;
+  try {
+    [data, info] = await Promise.all([invoke("get_data"), invoke("get_shortcut")]);
+  } catch (error) {
+    // Without this text, the window would say "No notes yet." for notes that exist.
+    emptyEl.textContent = `The notes did not load: ${error}`;
+    emptyEl.hidden = false;
+    return;
+  }
   notes = data.notes;
   color = data.color || COLORS[0];
   shortcut = info;
