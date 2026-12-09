@@ -482,7 +482,16 @@ fn main() {
             // The windows are made here, after the data is ready. Tauri makes the windows
             // of the configuration before this function runs, and a page that loaded
             // quickly then asked for the data too early and stayed empty.
-            for config in app.config().app.windows.clone() {
+            // Only the windows with "create": false: Tauri made the others already.
+            let windows: Vec<_> = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .filter(|window| !window.create)
+                .cloned()
+                .collect();
+            for config in windows {
                 WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
             }
 
