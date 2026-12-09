@@ -12,7 +12,7 @@ const modeLabel = document.getElementById("mode-label");
 const newButton = document.getElementById("new-session");
 const chatEl = document.getElementById("chat");
 
-const MODE_TITLE = "Send to OpenCode (Ctrl+O)";
+const MODE_TITLE = "Ask the agent (Ctrl+O)";
 const POLL_MS = 1000;
 // After a send, the agent must start in this time. If not, the panel stops the wait.
 const START_LIMIT_MS = 15000;
@@ -20,9 +20,9 @@ const START_LIMIT_MS = 15000;
 let color = COLORS[0];
 // What shows below the text box: "none", "list" (the notes) or "chat" (the conversation).
 let view = "none";
-// The OpenCode feature is on in the settings.
+// The agent function is on in the settings.
 let agentEnabled = false;
-// The panel sends the text to OpenCode. If not, it saves the text as a note.
+// The panel sends the text to the agent. If not, it saves the text as a note.
 let agentMode = false;
 let sending = false;
 let agentError = "";
@@ -51,7 +51,7 @@ let idleAtSend = "";
 let sentAt = 0;
 // The agent was seen at work after the last send.
 let ranSinceSend = false;
-// A send failed while the panel was hidden. The next open then stays in the OpenCode mode,
+// A send failed while the panel was hidden. The next open then stays in the agent mode,
 // so that the user sees the error and the text.
 let keepMode = false;
 // The content of the conversation at the last render.
@@ -440,10 +440,9 @@ function renderMode() {
   modeButton.hidden = !agentEnabled;
   // A mark on the button shows that a conversation waits behind it.
   modeButton.classList.toggle("has-session", sessionId !== null && !agentMode);
-  if (agentMode) modeButton.title = "Write a note (Ctrl+O)";
+  if (agentMode) modeButton.title = "Back to the note (Ctrl+O)";
   else modeButton.title = sessionId ? "Show the conversation (Ctrl+O)" : MODE_TITLE;
   modeButton.setAttribute("aria-label", modeButton.title);
-  modeButton.setAttribute("aria-pressed", String(agentMode));
   panel.classList.toggle("agent", agentMode);
   colorsEl.hidden = agentMode;
   listButton.hidden = agentMode;
@@ -453,7 +452,7 @@ function renderMode() {
   const attention = !agentError && !sending && waiting();
   if (agentError) modeLabel.textContent = agentError;
   else if (sending) modeLabel.textContent = "Sending…";
-  else modeLabel.textContent = attention ? "Permission required" : "OpenCode";
+  else modeLabel.textContent = attention ? "Permission required" : "Agent";
   modeLabel.title = agentError;
   modeLabel.classList.toggle("failed", agentError !== "");
   modeLabel.classList.toggle("attention", attention);
@@ -463,10 +462,10 @@ function renderMode() {
 
   save.textContent = agentMode ? "Send" : "Save";
   save.disabled = sending;
-  text.placeholder = agentMode ? "Ask OpenCode…" : "Write a note…";
+  text.placeholder = agentMode ? "Ask the agent…" : "Write a note…";
 }
 
-// Changes between the note mode and the OpenCode mode. The text stays.
+// Changes between the note mode and the agent mode. The text stays.
 function setAgentMode(on) {
   if (sending || on === agentMode || (on && !agentEnabled)) return;
   agentMode = on;

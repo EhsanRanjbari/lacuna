@@ -114,8 +114,22 @@ textarea::placeholder {
 #list[aria-expanded="true"],
 #mode:hover,
 #mode:focus-visible,
-#mode[aria-pressed="true"] {
+.panel.agent #mode {
   opacity: 1;
+}
+
+/* The mode button shows where it goes: to the agent, or back to the note. */
+#mode .to-note,
+.panel.agent #mode .to-agent {
+  display: none;
+}
+
+.panel.agent #mode {
+  width: 28px;
+}
+
+.panel.agent #mode .to-note {
+  display: block;
 }
 
 /* The display values above must not show a hidden element. */
@@ -125,7 +139,7 @@ textarea::placeholder {
   display: none;
 }
 
-/* The OpenCode mode has a neutral tint, so that it does not look like a note. */
+/* The agent mode has a neutral tint, so that it does not look like a note. */
 .panel.agent {
   background:
     linear-gradient(160deg, var(--sheen), transparent 50%),
@@ -155,13 +169,15 @@ textarea::placeholder {
 
 #new-session {
   flex: none;
-  padding: 5px 9px;
+  min-width: 28px;
+  padding: 3px 8px;
   border: 1px solid var(--edge);
   border-radius: 8px;
   background: none;
   color: inherit;
   font: inherit;
-  font-size: 12px;
+  font-size: 16px;
+  line-height: 1.2;
   cursor: pointer;
 }
 
@@ -279,7 +295,7 @@ textarea::placeholder {
   opacity: 0.7;
 }
 
-/* The conversation with OpenCode. It uses the same place as the list of notes. */
+/* The conversation with the agent. It uses the same place as the list of notes. */
 #chat {
   flex: 1;
   display: flex;

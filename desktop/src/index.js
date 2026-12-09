@@ -39,7 +39,7 @@ let shortcutMessage = "";
 let opencode = { enabled: false, folder: "", model: "" };
 // The user clicked "Turn on", but the folder is not valid yet. The fields show for the setup.
 let opencodeSetup = false;
-// The user opened the two fields with a click on the word "OpenCode".
+// The user opened the two fields with a click on the word "Agent".
 let opencodeOpen = false;
 let opencodeMessage = "";
 // The last save failed. The fields then keep the text of the user, not the stored values.
@@ -222,7 +222,8 @@ changeEl.addEventListener("blur", () => stopRecording());
 window.addEventListener("blur", () => stopRecording());
 
 function renderOpencode() {
-  opencodeStateEl.textContent = opencode.enabled ? "On" : "Off";
+  // The row names the program of the agent. OpenCode is the only one now.
+  opencodeStateEl.textContent = opencode.enabled ? "OpenCode, on" : "OpenCode, off";
   opencodeToggleEl.textContent = opencode.enabled ? "Turn off" : "Turn on";
   // The fields show when the user opened them, during the setup, and for a value that was refused.
   const hidden = !opencodeOpen && !opencodeSetup && !opencodeInvalid;
@@ -273,7 +274,7 @@ function keepFieldFocus(event) {
   if (opencodeFieldsEl.contains(document.activeElement)) event.preventDefault();
 }
 
-// A click on the word "OpenCode" opens and closes the two fields.
+// A click on the word "Agent" opens and closes the two fields.
 opencodeLabelEl.addEventListener("mousedown", keepFieldFocus);
 
 opencodeLabelEl.addEventListener("click", async () => {
