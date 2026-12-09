@@ -124,10 +124,6 @@ textarea::placeholder {
   display: none;
 }
 
-.panel.agent #mode {
-  width: 28px;
-}
-
 .panel.agent #mode .to-note {
   display: block;
 }
@@ -167,18 +163,29 @@ textarea::placeholder {
   background: #3ecf8e;
 }
 
+/* The plus has no button shape, as the icons of the bar. */
 #new-session {
   flex: none;
-  min-width: 28px;
-  padding: 3px 8px;
-  border: 1px solid var(--edge);
-  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  /* A gap to the send icon: a wrong click here drops the session. */
+  margin-right: 6px;
+  padding: 0;
+  border: 0;
   background: none;
   color: inherit;
   font: inherit;
-  font-size: 16px;
-  line-height: 1.2;
+  font-size: 18px;
+  line-height: 1;
   cursor: pointer;
+  opacity: 0.6;
+}
+
+#new-session:hover,
+#new-session:focus-visible {
+  opacity: 1;
 }
 
 #new-session[hidden] {
@@ -187,7 +194,7 @@ textarea::placeholder {
 
 #new-session:disabled {
   cursor: default;
-  opacity: 0.5;
+  opacity: 0.3;
 }
 
 #mode-label {
@@ -215,6 +222,33 @@ textarea::placeholder {
 #save:disabled {
   cursor: default;
   opacity: 0.5;
+}
+
+#save .send-icon {
+  display: none;
+}
+
+/* The agent mode: a send icon with no button shape. It is the main action, so it is not dim. */
+.panel.agent #save {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.panel.agent #save .save-text {
+  display: none;
+}
+
+.panel.agent #save .send-icon {
+  display: block;
+}
+
+.panel.agent #save:disabled {
+  opacity: 0.3;
 }
 
 .dot {

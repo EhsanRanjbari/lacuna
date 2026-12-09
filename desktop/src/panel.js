@@ -460,7 +460,10 @@ function renderMode() {
   newButton.hidden = !agentMode || sessionId === null;
   newButton.disabled = sending;
 
-  save.textContent = agentMode ? "Send" : "Save";
+  // The button shows the word "Save" in the note mode and a send icon in the agent mode.
+  save.title = agentMode ? "Send (Enter)" : "Enter";
+  if (agentMode) save.setAttribute("aria-label", "Send (Enter)");
+  else save.removeAttribute("aria-label");
   save.disabled = sending;
   text.placeholder = agentMode ? "Ask the agent…" : "Write a note…";
 }

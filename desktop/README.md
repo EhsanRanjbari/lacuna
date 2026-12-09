@@ -27,7 +27,7 @@ To switch it on, open the list of notes and click **Turn on** in the row "Agent"
 To send a prompt:
 
 1. Open the panel with the shortcut. The panel always opens in the note mode.
-2. Click the prompt icon next to the list icon, or push `Ctrl+O`. The panel changes its color and shows "Agent". The arrow with the note icon at the same place, or `Ctrl+O`, goes back to the note.
+2. Click the prompt icon next to the list icon, or push `Ctrl+O`. The panel changes its color and shows "Agent". The arrow at the same place, or `Ctrl+O`, goes back to the note. The send icon, or `Enter`, sends the prompt.
 3. Write the prompt and push `Enter`. Lacuna makes a new session in OpenCode and sends the text.
 
 The panel stays open, becomes taller, and shows the conversation: your prompts and the text answers of the agent. While the agent works, a line shows "Working…" with the tool that runs. Lacuna reads the conversation again each second.
