@@ -190,6 +190,36 @@ textarea::placeholder {
   opacity: 1;
 }
 
+/* The button for the list of sessions has the look of the plus. */
+#sessions-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+#sessions-button[hidden] {
+  display: none;
+}
+
+#sessions-button:hover,
+#sessions-button:focus-visible,
+#sessions-button[aria-expanded="true"] {
+  opacity: 1;
+}
+
+#sessions-button:disabled {
+  cursor: default;
+  opacity: 0.3;
+}
+
 #new-session[hidden] {
   display: none;
 }
@@ -424,4 +454,101 @@ textarea::placeholder {
 .chat-notice .answers button:disabled {
   cursor: default;
   opacity: 0.5;
+}
+
+/* The session that the next prompt goes to. */
+#session-head {
+  flex: none;
+  margin: 8px 0 0;
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+
+.panel.list-above #session-head {
+  margin: 0 0 8px;
+}
+
+#session-head[hidden] {
+  display: none;
+}
+
+/* The line is between the text box and the conversation or the list. */
+#session-head ~ #chat,
+#session-head ~ #sessions {
+  margin: 6px 0 0;
+}
+
+.panel.list-above #session-head ~ #chat,
+.panel.list-above #session-head ~ #sessions {
+  margin: 0 0 6px;
+}
+
+/* The list of the sessions. It uses the same place as the conversation. */
+#sessions {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, currentColor 35%, transparent) transparent;
+}
+
+#sessions[hidden] {
+  display: none;
+}
+
+.session {
+  flex: none;
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.session:hover,
+.session:focus-visible {
+  background: var(--surface);
+}
+
+/* The session of the panel. */
+.session.current {
+  border-left-color: currentColor;
+  background: var(--surface);
+}
+
+.session-title,
+.session-detail {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-detail {
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+/* A session whose agent works now. */
+.session.active .session-title::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #3ecf8e;
+  vertical-align: middle;
 }

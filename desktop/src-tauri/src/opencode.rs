@@ -180,6 +180,10 @@ const NAME_LIMIT: usize = 60;
 const RESOURCE_LIMIT: usize = 300;
 const RESOURCE_COUNT: usize = 20;
 const SAVE_COUNT: usize = 5;
+// The limits for the list of sessions.
+const SESSION_COUNT: usize = 30;
+const TITLE_LIMIT: usize = 80;
+const FOLDER_LIMIT: usize = 200;
 // A request with more text or more lines than this cannot be permitted from the panel.
 const TOTAL_LIMIT: usize = 1500;
 const LINE_LIMIT: usize = 20;
@@ -409,6 +413,9 @@ pub struct Conversation {
     pub permissions: Vec<Permission>,
     // A subagent of this session works now.
     pub subagents: bool,
+    // The title and the folder of the session, so that the user sees where a prompt goes.
+    pub title: String,
+    pub folder: String,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -639,6 +646,8 @@ fn map_conversation(items: &[Value], active: bool) -> Conversation {
         error,
         permissions: Vec::new(),
         subagents: false,
+        title: String::new(),
+        folder: String::new(),
     }
 }
 
@@ -647,6 +656,12 @@ async fn session_link(connection: &Connection, id: &str) -> Result<SessionLink, 
     if let Some(link) = connection.sessions.lock().unwrap().get(id) {
         return Ok(link.clone());
     }
+    read_session(connection, id).await.map(|(link, _)| link)
+}
+
+// Reads a session from OpenCode and puts it into the memory. Returns the session and its title.
+// The folder of a session can change, so the session that shows is read with this function.
+async fn read_session(connection: &Connection, id: &str) -> Result<(SessionLink, String), Failure> {
     let path = format!("/api/session/{id}");
     let answer = call(connection, reqwest::Method::GET, &path, None).await?;
     let data = &answer["data"];
@@ -672,7 +687,97 @@ async fn session_link(connection: &Connection, id: &str) -> Result<SessionLink, 
         .lock()
         .unwrap()
         .insert(id.to_string(), link.clone());
-    Ok(link)
+    Ok((link, session_title(data)))
+}
+
+fn session_title(session: &Value) -> String {
+    match session["title"].as_str().map(str::trim) {
+        Some(title) if !title.is_empty() => cut(title, TITLE_LIMIT),
+        _ => "Untitled".to_string(),
+    }
+}
+
+// One row of the list of sessions.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct SessionRow {
+    pub id: String,
+    pub title: String,
+    // The folder in which the session works.
+    pub folder: String,
+    // The time of the last change, in milliseconds.
+    pub updated: u64,
+    // The agent of the session, or one of its subagents, works now.
+    pub active: bool,
+}
+
+// Makes the rows for the page from the sessions of OpenCode. The order stays.
+fn map_sessions(items: &[Value], active: &[String]) -> Vec<SessionRow> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let id = item["id"].as_str().filter(|id| is_session_id(id))?;
+            Some(SessionRow {
+                id: id.to_string(),
+                title: session_title(item),
+                folder: cut(
+                    item["location"]["directory"].as_str().unwrap_or_default(),
+                    FOLDER_LIMIT,
+                ),
+                updated: item["time"]["updated"].as_f64().unwrap_or_default() as u64,
+                active: active.iter().any(|root| root == id),
+            })
+        })
+        .collect()
+}
+
+// The root session of a session: the session itself, or the first parent that has no parent.
+async fn root_of(connection: &Connection, id: &str) -> Option<String> {
+    let mut current = id.to_string();
+    for _ in 0..=FAMILY_DEPTH {
+        if !is_session_id(&current) {
+            return None;
+        }
+        match session_link(connection, &current).await.ok()?.parent {
+            None => return Some(current),
+            Some(parent) => current = parent,
+        }
+    }
+    None
+}
+
+// The newest sessions of all folders, without the sessions of subagents.
+pub async fn sessions(connection: &Connection) -> Result<Vec<SessionRow>, String> {
+    let path =
+        format!("/api/session?parentID=null&archived=false&order=desc&limit={SESSION_COUNT}");
+    let list = call(connection, reqwest::Method::GET, &path, None)
+        .await
+        .map_err(|failure| failure.text())?;
+    let active = call(
+        connection,
+        reqwest::Method::GET,
+        "/api/session/active",
+        None,
+    )
+    .await
+    .map_err(|failure| failure.text())?;
+    // A subagent that works makes its root session active.
+    let mut roots = Vec::new();
+    for id in active["data"]
+        .as_object()
+        .into_iter()
+        .flat_map(|map| map.keys())
+    {
+        if let Some(root) = root_of(connection, id).await {
+            roots.push(root);
+        }
+    }
+    Ok(map_sessions(
+        list["data"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
+        &roots,
+    ))
 }
 
 // Says if the session is the root session or one of its subagent sessions. A session that
@@ -793,8 +898,9 @@ pub async fn conversation(connection: &Connection, session: &str) -> Result<Conv
     .map_err(|failure| failure.text())?;
     let active = active["data"].as_object().cloned().unwrap_or_default();
 
-    let folder = match session_link(connection, session).await {
-        Ok(link) => link.directory,
+    // The session is read each time: its folder and its title can change.
+    let (folder, title) = match read_session(connection, session).await {
+        Ok((link, title)) => (link.directory, title),
         Err(failure) if failure.is_missing_session() => return Err(SESSION_GONE.into()),
         Err(failure) => return Err(failure.text()),
     };
@@ -826,6 +932,8 @@ pub async fn conversation(connection: &Connection, session: &str) -> Result<Conv
     );
     conversation.permissions = permissions;
     conversation.subagents = subagents;
+    conversation.title = title;
+    conversation.folder = cut(&folder, FOLDER_LIMIT);
     Ok(conversation)
 }
 
@@ -1331,12 +1439,81 @@ mod tests {
         let connection = Connection::default();
         let now = tauri::async_runtime::block_on(conversation(&connection, &session)).unwrap();
         println!(
-            "status={} subagents={} messages={} permissions={:?}",
+            "status={} subagents={} messages={} permissions={:?} title={:?} folder={:?}",
             now.status,
             now.subagents,
             now.messages.len(),
-            now.permissions
+            now.permissions,
+            now.title,
+            now.folder
         );
+    }
+
+    #[test]
+    fn the_sessions_become_rows_in_the_same_order() {
+        let items = [
+            json!({ "id": "ses_b", "title": "Second", "location": { "directory": "/p/two" }, "time": { "updated": 2000.0 } }),
+            json!({ "id": "ses_a", "title": "  ", "location": { "directory": "/p/one" }, "time": { "updated": 1000 } }),
+            json!({ "id": "bad id", "title": "x" }),
+            json!({ "id": "ses_c" }),
+        ];
+        let rows = map_sessions(&items, &["ses_a".to_string()]);
+        assert_eq!(
+            rows,
+            vec![
+                SessionRow {
+                    id: "ses_b".into(),
+                    title: "Second".into(),
+                    folder: "/p/two".into(),
+                    updated: 2000,
+                    active: false
+                },
+                SessionRow {
+                    id: "ses_a".into(),
+                    title: "Untitled".into(),
+                    folder: "/p/one".into(),
+                    updated: 1000,
+                    active: true
+                },
+                SessionRow {
+                    id: "ses_c".into(),
+                    title: "Untitled".into(),
+                    folder: "".into(),
+                    updated: 0,
+                    active: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_long_title_and_a_long_folder_are_cut() {
+        let item = json!({ "id": "ses_a", "title": "t".repeat(500), "location": { "directory": "/".repeat(500) } });
+        let rows = map_sessions(&[item], &[]);
+        assert_eq!(rows[0].title.chars().count(), TITLE_LIMIT);
+        assert_eq!(rows[0].folder.chars().count(), FOLDER_LIMIT);
+    }
+
+    // Reads the list of the sessions. It changes nothing. Run it by hand:
+    // `cargo test -- --ignored live_sessions --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_sessions() {
+        let connection = Connection::default();
+        let rows = tauri::async_runtime::block_on(sessions(&connection)).unwrap();
+        println!(
+            "sessions={} active={}",
+            rows.len(),
+            rows.iter().filter(|row| row.active).count()
+        );
+        assert!(rows.len() <= SESSION_COUNT);
+        // The newest change is first.
+        assert!(rows
+            .windows(2)
+            .all(|pair| pair[0].updated >= pair[1].updated));
+        assert!(rows
+            .iter()
+            .all(|row| is_session_id(&row.id) && !row.title.is_empty()));
     }
 
     // A real conversation. It makes one session in the OpenCode of this computer. Run it by hand:

@@ -372,6 +372,17 @@ async fn opencode_conversation(
     opencode::conversation(&connection, &session).await
 }
 
+// The newest sessions of the agent, from all folders.
+#[tauri::command]
+async fn opencode_sessions(
+    window: WebviewWindow,
+    store: State<'_, Store>,
+    connection: State<'_, opencode::Connection>,
+) -> Result<Vec<opencode::SessionRow>, String> {
+    opencode_settings(&window, &store)?;
+    opencode::sessions(&connection).await
+}
+
 // Answers a permission request of the agent: "once", "always" or "reject".
 #[tauri::command]
 async fn reply_to_opencode_permission(
@@ -569,6 +580,7 @@ fn main() {
             send_to_opencode,
             opencode_conversation,
             reply_to_opencode_permission,
+            opencode_sessions,
             hide_panel
         ])
         .run(tauri::generate_context!())

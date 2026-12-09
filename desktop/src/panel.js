@@ -11,15 +11,28 @@ const modeButton = document.getElementById("mode");
 const modeLabel = document.getElementById("mode-label");
 const newButton = document.getElementById("new-session");
 const chatEl = document.getElementById("chat");
+const sessionsButton = document.getElementById("sessions-button");
+const sessionsEl = document.getElementById("sessions");
+const sessionHead = document.getElementById("session-head");
 
 const MODE_TITLE = "Ask the agent (Ctrl+O)";
 const POLL_MS = 1000;
+const SESSIONS_MS = 3000;
 // After a send, the agent must start in this time. If not, the panel stops the wait.
 const START_LIMIT_MS = 15000;
 
 let color = COLORS[0];
-// What shows below the text box: "none", "list" (the notes) or "chat" (the conversation).
+// What shows below the text box: "none", "list" (the notes), "chat" (the conversation) or
+// "sessions" (the list of the sessions of the agent).
 let view = "none";
+// The folder of the settings. A new session works in it.
+let agentFolder = "";
+// The rows of the list of sessions: { id, title, folder, updated, active }.
+let sessionRows = [];
+let sessionsTimer = 0;
+let sessionsBusy = false;
+// The content of the list of sessions at the last render.
+let sessionsShown = "";
 // The agent function is on in the settings.
 let agentEnabled = false;
 // The panel sends the text to the agent. If not, it saves the text as a note.
@@ -31,6 +44,8 @@ let sessionId = null;
 // The conversation from the backend:
 // { messages, status, activity, idle, error, permissions, subagents }.
 const EMPTY_CHAT = {
+  title: "",
+  folder: "",
   messages: [],
   status: "done",
   activity: "",
@@ -225,8 +240,11 @@ async function applyView(next) {
     const data = await invoke("get_data");
     list.setNotes(data.notes);
   }
-  const above = await invoke("set_panel_view", { view: next });
+  // The list of sessions uses the place and the size of the conversation.
+  const size = next === "sessions" ? "chat" : next;
+  const above = await invoke("set_panel_view", { view: size });
   view = next;
+  if (view !== "sessions") stopSessions();
   showView(above);
 }
 
@@ -234,12 +252,137 @@ function showView(above) {
   panel.classList.toggle("list-above", view !== "none" && above);
   notesEl.hidden = view !== "list";
   chatEl.hidden = view !== "chat";
+  sessionsEl.hidden = view !== "sessions";
   listButton.setAttribute("aria-expanded", String(view === "list"));
+  sessionsButton.setAttribute("aria-expanded", String(view === "sessions"));
+  renderHead();
+}
+
+// Shows the session that the next prompt goes to: its title and its folder. A session can
+// be in a different project, so this line is visible with the conversation and with the list.
+function renderHead() {
+  sessionHead.hidden = view !== "chat" && view !== "sessions";
+  if (sessionHead.hidden) return;
+  const folder = sessionId ? chat.folder : agentFolder;
+  const title = sessionId ? chat.title : "New session";
+  // The folder is first: a long title must not push it out of the line.
+  sessionHead.textContent = [folder && folderName(folder), title].filter(Boolean).join(" · ");
+  sessionHead.title = folder;
+}
+
+function stopSessions() {
+  clearInterval(sessionsTimer);
+  sessionsTimer = 0;
+}
+
+function renderSessions() {
+  // The rows must not move below the pointer: a click would then select a different session.
+  const content = JSON.stringify([sessionRows, sessionId, Math.floor(Date.now() / 60000)]);
+  if (content === sessionsShown) return;
+  if (sessionsShown && sessionsEl.matches(":hover")) return;
+  sessionsShown = content;
+  const now = Date.now();
+  sessionsEl.replaceChildren(
+    ...sessionRows.map((row) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "session";
+      button.setAttribute("role", "listitem");
+      button.classList.toggle("current", row.id === sessionId);
+      button.classList.toggle("active", row.active);
+      button.title = row.folder;
+
+      const title = document.createElement("span");
+      title.className = "session-title";
+      title.textContent = row.title;
+
+      const detail = document.createElement("span");
+      detail.className = "session-detail";
+      const age = row.active ? "running" : relativeTime(row.updated, now);
+      detail.textContent = [folderName(row.folder), age].filter(Boolean).join(" · ");
+
+      button.append(title, detail);
+      button.addEventListener("click", () => selectSession(row));
+      return button;
+    })
+  );
+  if (sessionRows.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = "No sessions yet.";
+    sessionsEl.append(empty);
+  }
+}
+
+// Reads the list of the sessions one time. An error stops the reads until the next open.
+async function readSessions() {
+  if (sessionsBusy) return;
+  sessionsBusy = true;
+  try {
+    const rows = await invoke("opencode_sessions");
+    // The user closed the list during the read.
+    if (view !== "sessions") return;
+    sessionRows = rows;
+    renderSessions();
+  } catch (error) {
+    if (view !== "sessions") return;
+    stopSessions();
+    agentError = String(error);
+    renderMode();
+  } finally {
+    sessionsBusy = false;
+  }
+}
+
+// Opens the list of the sessions, or closes it and goes back to the view before.
+function toggleSessions() {
+  if (sending) return;
+  if (view === "sessions") {
+    closeSessions();
+    return;
+  }
+  stopPoll();
+  sessionsShown = "";
+  setView("sessions").then(() => {
+    renderSessions();
+    readSessions();
+    stopSessions();
+    sessionsTimer = setInterval(() => {
+      if (view === "sessions" && document.hasFocus()) readSessions();
+    }, SESSIONS_MS);
+  });
+  text.focus();
+}
+
+function closeSessions() {
+  stopSessions();
+  // The conversation is read again, because it can be old.
+  if (sessionId) showChat();
+  else setView("none");
+  text.focus();
+}
+
+// Makes a session of the list the session of the panel. The next prompt goes to it.
+function selectSession(row) {
+  if (sending) return;
+  stopPoll();
+  stopSessions();
+  sessionId = row.id;
+  chat = { ...EMPTY_CHAT, title: row.title, folder: row.folder };
+  pendingPrompts = [];
+  answered.clear();
+  working = false;
+  agentError = "";
+  chatShown = "";
+  showChat();
+  renderMode();
+  text.focus();
 }
 
 // The backend shows the small panel at each open, so the page only sets its own state.
 function resetView() {
   list.cancelEdit();
+  stopSessions();
   view = "none";
   showView(false);
 }
@@ -459,6 +602,9 @@ function renderMode() {
 
   newButton.hidden = !agentMode || sessionId === null;
   newButton.disabled = sending;
+  sessionsButton.hidden = !agentMode;
+  sessionsButton.disabled = sending;
+  renderHead();
 
   // The button shows the word "Save" in the note mode and a send icon in the agent mode.
   save.title = agentMode ? "Send (Enter)" : "Enter";
@@ -499,6 +645,7 @@ async function load() {
   const data = await invoke("get_data");
   color = data.color || COLORS[0];
   agentEnabled = data.opencode.enabled;
+  agentFolder = data.opencode.folder;
   if (!agentEnabled && !sending) {
     // With the feature off, the session and its conversation are forgotten.
     agentMode = false;
@@ -567,6 +714,12 @@ save.addEventListener("click", submit);
 
 modeButton.addEventListener("click", () => setAgentMode(!agentMode));
 newButton.addEventListener("click", newSession);
+sessionsButton.addEventListener("click", toggleSessions);
+
+// A click in the list of sessions must not stop the typing.
+sessionsEl.addEventListener("mouseup", (event) => {
+  if (!event.target.closest("button")) text.focus();
+});
 
 // An error shows until the user changes the text.
 text.addEventListener("input", () => {
@@ -597,6 +750,10 @@ document.addEventListener("keydown", (event) => {
     if (view === "list") {
       setView("none");
       text.focus();
+      return;
+    }
+    if (view === "sessions") {
+      closeSessions();
       return;
     }
     // The session stays, so that the conversation shows again at the next open.
