@@ -15,11 +15,11 @@ A small note program. A system-wide shortcut shows a note panel at the pointer.
 - The icon in the notification area opens the list of notes. A right-click shows the menu.
 - The notes are in `%APPDATA%\io.github.ehsanranjbari.lacuna\notes.json`.
 
-## OpenCode
+## Agent
 
-The floating panel can send a prompt to [OpenCode](https://opencode.ai), if OpenCode runs in WSL on the same computer. This function is off by default.
+The floating panel can send a prompt to a coding agent and show the conversation. The agent is [OpenCode](https://opencode.ai) now, and OpenCode must run in WSL on the same computer. This function is off by default.
 
-To switch it on, open the list of notes and click **Turn on** in the row "OpenCode" at the bottom. A click on the word "OpenCode" shows and hides the two settings:
+To switch it on, open the list of notes and click **Turn on** in the row "Agent" at the bottom. A click on the word "Agent" shows and hides the two settings:
 
 - **Folder:** the folder in WSL in which each new session works, for example `/home/you/project`. It must exist.
 - **Model:** `provider/model`, or empty for the default model of OpenCode. OpenCode does not check this value when the session is made, so a wrong value shows only as an error in the session.
@@ -27,12 +27,12 @@ To switch it on, open the list of notes and click **Turn on** in the row "OpenCo
 To send a prompt:
 
 1. Open the panel with the shortcut. The panel always opens in the note mode.
-2. Click the prompt icon next to the list icon, or push `Ctrl+O`. The panel changes its color and shows "OpenCode".
+2. Click the prompt icon next to the list icon, or push `Ctrl+O`. The panel changes its color and shows "Agent". The arrow at the same place, or `Ctrl+O`, goes back to the note. The send icon, or `Enter`, sends the prompt.
 3. Write the prompt and push `Enter`. Lacuna makes a new session in OpenCode and sends the text.
 
 The panel stays open, becomes taller, and shows the conversation: your prompts and the text answers of the agent. While the agent works, a line shows "Working…" with the tool that runs. Lacuna reads the conversation again each second.
 
-- The next prompt goes to the same session. **New** starts a new session.
+- The next prompt goes to the same session. **+** starts a new session.
 - When the panel closes, the agent continues to work. Open the panel again and push `Ctrl+O` to see the conversation. A dot on the prompt icon shows that a conversation is there.
 - Lacuna forgets the session when it ends. The session stays in OpenCode.
 

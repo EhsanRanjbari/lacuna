@@ -170,7 +170,7 @@ fn read_service_file() -> Result<String, String> {
 
 const NO_ANSWER: &str = "OpenCode did not answer.";
 const NOT_RUNNING: &str = "OpenCode is not running.";
-const SESSION_GONE: &str = "The session is gone. Push New.";
+const SESSION_GONE: &str = "The session is gone. Push +.";
 // The largest number of items that OpenCode gives in one answer. Tool steps are items also.
 const ITEM_LIMIT: usize = 200;
 // A subagent can start a subagent. The search for the root session stops after this many steps.
