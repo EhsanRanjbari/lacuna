@@ -11,15 +11,30 @@ const modeButton = document.getElementById("mode");
 const modeLabel = document.getElementById("mode-label");
 const newButton = document.getElementById("new-session");
 const chatEl = document.getElementById("chat");
+const sessionsButton = document.getElementById("sessions-button");
+const sessionsEl = document.getElementById("sessions");
+const sessionHead = document.getElementById("session-head");
 
 const MODE_TITLE = "Ask the agent (Ctrl+O)";
 const POLL_MS = 1000;
+const SESSIONS_MS = 3000;
 // After a send, the agent must start in this time. If not, the panel stops the wait.
 const START_LIMIT_MS = 15000;
 
 let color = COLORS[0];
-// What shows below the text box: "none", "list" (the notes) or "chat" (the conversation).
+// What shows below the text box: "none", "list" (the notes), "chat" (the conversation) or
+// "sessions" (the list of the sessions of the agent).
 let view = "none";
+// The folder of the settings. A new session works in it.
+let agentFolder = "";
+// The rows of the list of sessions: { id, title, folder, updated, active }.
+let sessionRows = [];
+let sessionsTimer = 0;
+let sessionsBusy = false;
+// The content of the list of sessions at the last render.
+let sessionsShown = "";
+// The list was read with success after it opened. Before that, "no rows" means "not known yet".
+let sessionsLoaded = false;
 // The agent function is on in the settings.
 let agentEnabled = false;
 // The panel sends the text to the agent. If not, it saves the text as a note.
@@ -31,6 +46,8 @@ let sessionId = null;
 // The conversation from the backend:
 // { messages, status, activity, idle, error, permissions, subagents }.
 const EMPTY_CHAT = {
+  title: "",
+  folder: "",
   messages: [],
   status: "done",
   activity: "",
@@ -225,8 +242,11 @@ async function applyView(next) {
     const data = await invoke("get_data");
     list.setNotes(data.notes);
   }
-  const above = await invoke("set_panel_view", { view: next });
+  // The list of sessions uses the place and the size of the conversation.
+  const size = next === "sessions" ? "chat" : next;
+  const above = await invoke("set_panel_view", { view: size });
   view = next;
+  if (view !== "sessions") stopSessions();
   showView(above);
 }
 
@@ -234,12 +254,167 @@ function showView(above) {
   panel.classList.toggle("list-above", view !== "none" && above);
   notesEl.hidden = view !== "list";
   chatEl.hidden = view !== "chat";
+  sessionsEl.hidden = view !== "sessions";
   listButton.setAttribute("aria-expanded", String(view === "list"));
+  sessionsButton.setAttribute("aria-expanded", String(view === "sessions"));
+  renderHead();
+}
+
+// Shows the session that the next prompt goes to: its title and its folder. A session can
+// be in a different project, so this line is visible with the conversation and with the list.
+function renderHead() {
+  sessionHead.hidden = view !== "chat" && view !== "sessions";
+  if (sessionHead.hidden) return;
+  const folder = sessionId ? chat.folder : agentFolder;
+  const title = sessionId ? chat.title : "New session";
+  // The folder is first: a long title must not push it out of the line.
+  sessionHead.textContent = [folder && folderName(folder), title].filter(Boolean).join(" · ");
+  sessionHead.title = folder;
+}
+
+function stopSessions() {
+  clearInterval(sessionsTimer);
+  sessionsTimer = 0;
+}
+
+// The user has the pointer or the keyboard focus on the list.
+function sessionsInUse() {
+  return sessionsEl.matches(":hover") || sessionsEl.contains(document.activeElement);
+}
+
+// Shows a text in place of the rows.
+function showSessionsText(message) {
+  const item = document.createElement("li");
+  item.className = "empty";
+  item.textContent = message;
+  sessionsEl.replaceChildren(item);
+}
+
+// `force` renders also when the user has the pointer on the list: the first answer after
+// the open must always show.
+function renderSessions(force = false) {
+  if (!sessionsLoaded) {
+    sessionsShown = "";
+    showSessionsText("Loading…");
+    return;
+  }
+  const content = JSON.stringify([sessionRows, sessionId, Math.floor(Date.now() / 60000)]);
+  if (content === sessionsShown) return;
+  // The rows must not move below the pointer: a click would then select a different session.
+  // A render also takes the keyboard focus from a row.
+  if (!force && sessionsShown && sessionsInUse()) return;
+  sessionsShown = content;
+  if (sessionRows.length === 0) {
+    showSessionsText("No sessions yet.");
+    return;
+  }
+  const now = Date.now();
+  sessionsEl.replaceChildren(
+    ...sessionRows.map((row) => {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "session";
+      button.classList.toggle("current", row.id === sessionId);
+      if (row.id === sessionId) button.setAttribute("aria-current", "true");
+      button.classList.toggle("active", row.active);
+      button.title = row.folder;
+
+      const title = document.createElement("span");
+      title.className = "session-title";
+      title.textContent = row.title;
+
+      const detail = document.createElement("span");
+      detail.className = "session-detail";
+      const age = row.active ? "running" : relativeTime(row.updated, now);
+      detail.textContent = [folderName(row.folder), age].filter(Boolean).join(" · ");
+
+      button.append(title, detail);
+      button.addEventListener("click", () => selectSession(row));
+      item.append(button);
+      return item;
+    })
+  );
+}
+
+// Reads the list of the sessions one time. An error stops the reads until the next open.
+async function readSessions() {
+  if (sessionsBusy) return;
+  sessionsBusy = true;
+  try {
+    const rows = await invoke("opencode_sessions");
+    // The user closed the list during the read.
+    if (view !== "sessions") return;
+    const first = !sessionsLoaded;
+    sessionRows = rows;
+    sessionsLoaded = true;
+    renderSessions(first);
+  } catch (error) {
+    if (view !== "sessions") return;
+    stopSessions();
+    // The label has the error. The list must not say "Loading…" or "No sessions yet.".
+    if (!sessionsLoaded) sessionsEl.replaceChildren();
+    agentError = String(error);
+    renderMode();
+  } finally {
+    sessionsBusy = false;
+  }
+}
+
+// Opens the list of the sessions, or closes it and goes back to the view before.
+function toggleSessions() {
+  if (sending) return;
+  if (view === "sessions") {
+    closeSessions();
+    return;
+  }
+  stopPoll();
+  // The rows of the last open can be old, so the list starts empty.
+  sessionRows = [];
+  sessionsLoaded = false;
+  // An error of an earlier read is not for this open.
+  agentError = "";
+  renderMode();
+  setView("sessions").then(() => {
+    renderSessions();
+    readSessions();
+    stopSessions();
+    sessionsTimer = setInterval(() => {
+      if (view === "sessions" && document.hasFocus()) readSessions();
+    }, SESSIONS_MS);
+  });
+  text.focus();
+}
+
+function closeSessions() {
+  stopSessions();
+  // The conversation is read again, because it can be old.
+  if (sessionId) showChat();
+  else setView("none");
+  text.focus();
+}
+
+// Makes a session of the list the session of the panel. The next prompt goes to it.
+function selectSession(row) {
+  if (sending) return;
+  stopPoll();
+  stopSessions();
+  sessionId = row.id;
+  chat = { ...EMPTY_CHAT, title: row.title, folder: row.folder };
+  pendingPrompts = [];
+  answered.clear();
+  working = false;
+  agentError = "";
+  chatShown = "";
+  showChat();
+  renderMode();
+  text.focus();
 }
 
 // The backend shows the small panel at each open, so the page only sets its own state.
 function resetView() {
   list.cancelEdit();
+  stopSessions();
   view = "none";
   showView(false);
 }
@@ -459,6 +634,9 @@ function renderMode() {
 
   newButton.hidden = !agentMode || sessionId === null;
   newButton.disabled = sending;
+  sessionsButton.hidden = !agentMode;
+  sessionsButton.disabled = sending;
+  renderHead();
 
   // The button shows the word "Save" in the note mode and a send icon in the agent mode.
   save.title = agentMode ? "Send (Enter)" : "Enter";
@@ -499,6 +677,7 @@ async function load() {
   const data = await invoke("get_data");
   color = data.color || COLORS[0];
   agentEnabled = data.opencode.enabled;
+  agentFolder = data.opencode.folder;
   if (!agentEnabled && !sending) {
     // With the feature off, the session and its conversation are forgotten.
     agentMode = false;
@@ -522,6 +701,7 @@ async function sendPrompt() {
   agentError = "";
   renderMode();
   try {
+    const fresh = sessionId === null;
     const result = await invoke("send_to_opencode", { text: sent, session: sessionId });
     sessionId = result.session;
     // The prompt shows at once. OpenCode puts it into the conversation some time later.
@@ -530,6 +710,9 @@ async function sendPrompt() {
     sentAt = Date.now();
     ranSinceSend = false;
     working = true;
+    // A new session has no title and no folder until the first read. The line below the bar
+    // must not be empty in that time.
+    if (fresh) chat = { ...chat, folder: agentFolder, title: "New session" };
     // If the user changed the text during the send, the new text stays.
     if (text.value === sent) text.value = "";
     await setView("chat");
@@ -567,6 +750,12 @@ save.addEventListener("click", submit);
 
 modeButton.addEventListener("click", () => setAgentMode(!agentMode));
 newButton.addEventListener("click", newSession);
+sessionsButton.addEventListener("click", toggleSessions);
+
+// A click in the list of sessions must not stop the typing.
+sessionsEl.addEventListener("mouseup", (event) => {
+  if (!event.target.closest("button")) text.focus();
+});
 
 // An error shows until the user changes the text.
 text.addEventListener("input", () => {
@@ -597,6 +786,10 @@ document.addEventListener("keydown", (event) => {
     if (view === "list") {
       setView("none");
       text.focus();
+      return;
+    }
+    if (view === "sessions") {
+      closeSessions();
       return;
     }
     // The session stays, so that the conversation shows again at the next open.

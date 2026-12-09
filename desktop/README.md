@@ -33,6 +33,8 @@ To send a prompt:
 The panel stays open, becomes taller, and shows the conversation: your prompts and the text answers of the agent. While the agent works, a line shows "Working…" with the tool that runs. Lacuna reads the conversation again each second.
 
 - The next prompt goes to the same session. **+** starts a new session.
+- The history icon shows the 30 sessions of OpenCode with the newest change, from all folders, without the sessions of subagents. A session whose agent works now has a green dot. A click on a session shows its conversation, and the next prompt goes to it. A session that you select keeps its own model; the model of the setting is for new sessions only.
+- The line below the bar shows the folder and the title of the session that the next prompt goes to. Look at it before you send: a session can be in a different project.
 - When the panel closes, the agent continues to work. Open the panel again and push `Ctrl+O` to see the conversation. A dot on the prompt icon shows that a conversation is there.
 - Lacuna forgets the session when it ends. The session stays in OpenCode.
 

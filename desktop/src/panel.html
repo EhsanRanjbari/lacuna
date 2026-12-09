@@ -32,6 +32,13 @@
             </button>
             <span id="mode-label" role="status" hidden></span>
           </div>
+          <button type="button" id="sessions-button" title="Sessions" aria-label="Sessions" aria-expanded="false" aria-controls="sessions" hidden>
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1" />
+              <path d="M2.3 2.2v2.6h2.6" />
+              <path d="M8 5v3.2l2 1.3" />
+            </svg>
+          </button>
           <button type="button" id="new-session" title="New session" aria-label="New session" hidden>+</button>
           <button type="button" id="save" title="Enter">
             <span class="save-text">Save</span>
@@ -43,7 +50,10 @@
           </button>
         </div>
       </div>
+      <!-- The session that the next prompt goes to. It is adjacent to the text box. -->
+      <div id="session-head" hidden></div>
       <ul id="notes" hidden></ul>
+      <ul id="sessions" aria-label="Sessions" hidden></ul>
       <div id="chat" role="log" aria-label="Conversation with the agent" hidden></div>
     </div>
 
