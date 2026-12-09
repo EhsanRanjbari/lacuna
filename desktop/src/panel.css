@@ -82,6 +82,8 @@ textarea::placeholder {
 
 .bar {
   display: flex;
+  /* One height for the two modes, so that the text box does not move at a mode change. */
+  min-height: 31px;
   align-items: center;
   gap: 8px;
   justify-content: space-between;
