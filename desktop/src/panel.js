@@ -33,6 +33,8 @@ let sessionsTimer = 0;
 let sessionsBusy = false;
 // The content of the list of sessions at the last render.
 let sessionsShown = "";
+// The list was read with success after it opened. Before that, "no rows" means "not known yet".
+let sessionsLoaded = false;
 // The agent function is on in the settings.
 let agentEnabled = false;
 // The panel sends the text to the agent. If not, it saves the text as a note.
@@ -275,20 +277,46 @@ function stopSessions() {
   sessionsTimer = 0;
 }
 
-function renderSessions() {
-  // The rows must not move below the pointer: a click would then select a different session.
+// The user has the pointer or the keyboard focus on the list.
+function sessionsInUse() {
+  return sessionsEl.matches(":hover") || sessionsEl.contains(document.activeElement);
+}
+
+// Shows a text in place of the rows.
+function showSessionsText(message) {
+  const item = document.createElement("li");
+  item.className = "empty";
+  item.textContent = message;
+  sessionsEl.replaceChildren(item);
+}
+
+// `force` renders also when the user has the pointer on the list: the first answer after
+// the open must always show.
+function renderSessions(force = false) {
+  if (!sessionsLoaded) {
+    sessionsShown = "";
+    showSessionsText("Loading…");
+    return;
+  }
   const content = JSON.stringify([sessionRows, sessionId, Math.floor(Date.now() / 60000)]);
   if (content === sessionsShown) return;
-  if (sessionsShown && sessionsEl.matches(":hover")) return;
+  // The rows must not move below the pointer: a click would then select a different session.
+  // A render also takes the keyboard focus from a row.
+  if (!force && sessionsShown && sessionsInUse()) return;
   sessionsShown = content;
+  if (sessionRows.length === 0) {
+    showSessionsText("No sessions yet.");
+    return;
+  }
   const now = Date.now();
   sessionsEl.replaceChildren(
     ...sessionRows.map((row) => {
+      const item = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
       button.className = "session";
-      button.setAttribute("role", "listitem");
       button.classList.toggle("current", row.id === sessionId);
+      if (row.id === sessionId) button.setAttribute("aria-current", "true");
       button.classList.toggle("active", row.active);
       button.title = row.folder;
 
@@ -303,15 +331,10 @@ function renderSessions() {
 
       button.append(title, detail);
       button.addEventListener("click", () => selectSession(row));
-      return button;
+      item.append(button);
+      return item;
     })
   );
-  if (sessionRows.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "empty";
-    empty.textContent = "No sessions yet.";
-    sessionsEl.append(empty);
-  }
 }
 
 // Reads the list of the sessions one time. An error stops the reads until the next open.
@@ -322,11 +345,15 @@ async function readSessions() {
     const rows = await invoke("opencode_sessions");
     // The user closed the list during the read.
     if (view !== "sessions") return;
+    const first = !sessionsLoaded;
     sessionRows = rows;
-    renderSessions();
+    sessionsLoaded = true;
+    renderSessions(first);
   } catch (error) {
     if (view !== "sessions") return;
     stopSessions();
+    // The label has the error. The list must not say "Loading…" or "No sessions yet.".
+    if (!sessionsLoaded) sessionsEl.replaceChildren();
     agentError = String(error);
     renderMode();
   } finally {
@@ -342,7 +369,9 @@ function toggleSessions() {
     return;
   }
   stopPoll();
-  sessionsShown = "";
+  // The rows of the last open can be old, so the list starts empty.
+  sessionRows = [];
+  sessionsLoaded = false;
   setView("sessions").then(() => {
     renderSessions();
     readSessions();
@@ -677,6 +706,9 @@ async function sendPrompt() {
     sentAt = Date.now();
     ranSinceSend = false;
     working = true;
+    // A new session has no title and no folder until the first read. The line below the bar
+    // must not be empty in that time.
+    if (!chat.folder) chat = { ...chat, folder: agentFolder, title: "New session" };
     // If the user changed the text during the send, the new text stays.
     if (text.value === sent) text.value = "";
     await setView("chat");

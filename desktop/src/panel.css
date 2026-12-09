@@ -489,6 +489,8 @@ textarea::placeholder {
 /* The list of the sessions. It uses the same place as the conversation. */
 #sessions {
   flex: 1;
+  padding: 0;
+  list-style: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -502,8 +504,11 @@ textarea::placeholder {
   display: none;
 }
 
-.session {
+#sessions li {
   flex: none;
+}
+
+.session {
   display: block;
   width: 100%;
   padding: 5px 8px;

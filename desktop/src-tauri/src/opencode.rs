@@ -197,7 +197,8 @@ const ID_LIMIT: usize = 64;
 pub struct Connection {
     service: Mutex<Option<Service>>,
     // The sessions that were read: their parent, their agent and their folder. OpenCode does
-    // not change the parent of a session, so each session is read one time only.
+    // not change the parent of a session, so the search for a parent uses this memory. The
+    // session that shows is read each time, because its folder can change.
     sessions: Mutex<HashMap<String, SessionLink>>,
 }
 
