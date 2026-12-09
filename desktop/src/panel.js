@@ -372,6 +372,9 @@ function toggleSessions() {
   // The rows of the last open can be old, so the list starts empty.
   sessionRows = [];
   sessionsLoaded = false;
+  // An error of an earlier read is not for this open.
+  agentError = "";
+  renderMode();
   setView("sessions").then(() => {
     renderSessions();
     readSessions();
@@ -698,6 +701,7 @@ async function sendPrompt() {
   agentError = "";
   renderMode();
   try {
+    const fresh = sessionId === null;
     const result = await invoke("send_to_opencode", { text: sent, session: sessionId });
     sessionId = result.session;
     // The prompt shows at once. OpenCode puts it into the conversation some time later.
@@ -708,7 +712,7 @@ async function sendPrompt() {
     working = true;
     // A new session has no title and no folder until the first read. The line below the bar
     // must not be empty in that time.
-    if (!chat.folder) chat = { ...chat, folder: agentFolder, title: "New session" };
+    if (fresh) chat = { ...chat, folder: agentFolder, title: "New session" };
     // If the user changed the text during the send, the new text stays.
     if (text.value === sent) text.value = "";
     await setView("chat");
