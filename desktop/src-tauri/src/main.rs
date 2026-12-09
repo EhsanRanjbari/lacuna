@@ -15,7 +15,7 @@ use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow,
-    WindowEvent,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_dialog::DialogExt;
@@ -478,6 +478,13 @@ fn main() {
                 path,
                 data: Mutex::new(data),
             });
+
+            // The windows are made here, after the data is ready. Tauri makes the windows
+            // of the configuration before this function runs, and a page that loaded
+            // quickly then asked for the data too early and stayed empty.
+            for config in app.config().app.windows.clone() {
+                WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+            }
 
             let notes_item = MenuItem::with_id(app, "notes", "Notes", true, None::<&str>)?;
             let autostart_item = CheckMenuItem::with_id(

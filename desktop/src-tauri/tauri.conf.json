@@ -10,6 +10,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Lacuna",
         "url": "index.html",
         "width": 380,
@@ -20,6 +21,7 @@
       },
       {
         "label": "panel",
+        "create": false,
         "title": "Lacuna",
         "url": "panel.html",
         "width": 340,
