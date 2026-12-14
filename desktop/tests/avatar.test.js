@@ -56,19 +56,44 @@ test("gives a look to an agent whose id is a name that each object has", () => {
 });
 
 test("a change of one avatar does not move a different one", () => {
-  const chosen = {};
-  let looks = avatarLooks(IDS, chosen);
-  const seen = new Set([looks.plan]);
-  for (let click = 0; click < AVATAR_LOOKS; click += 1) {
-    const others = IDS.filter((id) => id !== "plan").map((id) => looks[id]);
-    chosen.plan = nextAvatarLook(looks, "plan");
-    looks = avatarLooks(IDS, chosen);
-    assert.equal(looks.plan, chosen.plan);
-    assert.deepEqual(IDS.filter((id) => id !== "plan").map((id) => looks[id]), others);
-    seen.add(looks.plan);
+  // "build" and "Bed_suka" get the same look from their ids, so the list has a collision.
+  for (const clicked of IDS) {
+    const chosen = {};
+    let looks = avatarLooks(IDS, chosen);
+    const others = IDS.filter((id) => id !== clicked);
+    const seen = new Set([looks[clicked]]);
+    for (let click = 0; click < AVATAR_LOOKS; click += 1) {
+      const before = others.map((id) => looks[id]);
+      chosen[clicked] = nextAvatarLook(looks, clicked);
+      looks = avatarLooks(IDS, chosen);
+      assert.equal(looks[clicked], chosen[clicked]);
+      assert.deepEqual(others.map((id) => looks[id]), before, clicked);
+      seen.add(looks[clicked]);
+    }
+    // The clicks go through all looks that the other five agents do not have.
+    assert.equal(seen.size, AVATAR_LOOKS - 5, clicked);
   }
-  // The clicks go through all looks that the other five agents do not have.
-  assert.equal(seen.size, AVATAR_LOOKS - 5);
+});
+
+test("clicks on many avatars of many lists do not move a different one", () => {
+  let seed = 7;
+  const random = (limit) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed % limit;
+  };
+  for (let list = 0; list < 300; list += 1) {
+    const ids = Array.from({ length: 2 + random(9) }, (_, index) => `a${random(1000)}-${index}`);
+    const chosen = {};
+    let looks = avatarLooks(ids, chosen);
+    for (let click = 0; click < 30; click += 1) {
+      const clicked = ids[random(ids.length)];
+      const before = ids.filter((id) => id !== clicked).map((id) => looks[id]);
+      chosen[clicked] = nextAvatarLook(looks, clicked);
+      looks = avatarLooks(ids, chosen);
+      assert.deepEqual(ids.filter((id) => id !== clicked).map((id) => looks[id]), before);
+      assert.equal(new Set(ids.map((id) => looks[id])).size, ids.length);
+    }
+  }
 });
 
 test("with no free look, a change goes to the next look", () => {
