@@ -68,7 +68,8 @@
     "licenseFile": "../../LICENSE",
     "resources": {
       "../../LICENSE": "licenses/LICENSE.txt",
-      "../src/fonts/Inter-LICENSE.txt": "licenses/Inter-LICENSE.txt"
+      "../src/fonts/Inter-LICENSE.txt": "licenses/Inter-LICENSE.txt",
+      "../src/avatars/LICENSE.txt": "licenses/Avatars-LICENSE.txt"
     },
     "windows": {
       "nsis": {

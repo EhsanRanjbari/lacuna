@@ -7,7 +7,7 @@
 //! and not given to the page.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     io::Read,
     os::windows::process::CommandExt,
     process::{Command, Stdio},
@@ -36,9 +36,37 @@ pub struct Settings {
     pub folder: String,
     // "provider/model". Empty means the default model of OpenCode.
     pub model: String,
+    // The avatar looks that the user selected: the id of an agent and the number of its look.
+    pub avatars: BTreeMap<String, u8>,
 }
 
+// The number of avatar looks. avatar.js has the same number.
+pub const AVATAR_LOOKS: u8 = 12;
+const AVATAR_COUNT: usize = 200;
+
 impl Settings {
+    // The settings with new values from the notes window. The avatar looks stay.
+    pub fn changed(&self, enabled: bool, folder: &str, model: &str) -> Settings {
+        Settings {
+            enabled,
+            folder: folder.trim().to_string(),
+            model: model.trim().to_string(),
+            avatars: self.avatars.clone(),
+        }
+    }
+
+    // Keeps the look that the user selected for an agent.
+    pub fn set_avatar(&mut self, agent: &str, look: u8) -> Result<(), String> {
+        if !is_agent_id(agent) || look >= AVATAR_LOOKS {
+            return Err("This avatar cannot be used.".into());
+        }
+        if self.avatars.len() >= AVATAR_COUNT && !self.avatars.contains_key(agent) {
+            return Err("There are too many avatars.".into());
+        }
+        self.avatars.insert(agent.to_string(), look);
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.folder.is_empty() {
             if self.enabled {
@@ -1065,7 +1093,43 @@ mod tests {
             enabled,
             folder: folder.into(),
             model: model.into(),
+            avatars: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn a_change_of_the_settings_keeps_the_avatars() {
+        let mut old = settings(true, "/p", "");
+        old.set_avatar("plan", 3).unwrap();
+        let new = old.changed(false, " /q ", " a/b ");
+        assert_eq!(
+            (new.enabled, new.folder.as_str(), new.model.as_str()),
+            (false, "/q", "a/b")
+        );
+        assert_eq!(new.avatars.get("plan"), Some(&3));
+    }
+
+    #[test]
+    fn an_avatar_needs_an_agent_id_and_a_look_that_exists() {
+        let mut settings = settings(true, "/p", "");
+        assert!(settings.set_avatar("plan", AVATAR_LOOKS - 1).is_ok());
+        assert!(settings.set_avatar("plan", AVATAR_LOOKS).is_err());
+        assert!(settings.set_avatar("a b", 0).is_err());
+        assert_eq!(settings.avatars.len(), 1);
+        for index in 1..AVATAR_COUNT {
+            settings.set_avatar(&format!("agent-{index}"), 0).unwrap();
+        }
+        assert!(settings.set_avatar("one-more", 0).is_err());
+        // An agent that has a look can change it also when the list is full.
+        assert!(settings.set_avatar("plan", 1).is_ok());
+        assert_eq!(settings.avatars.len(), AVATAR_COUNT);
+    }
+
+    #[test]
+    fn settings_from_an_older_version_have_no_avatars() {
+        let old: Settings =
+            serde_json::from_str(r#"{ "enabled": true, "folder": "/p", "model": "" }"#).unwrap();
+        assert!(old.enabled && old.avatars.is_empty());
     }
 
     #[test]

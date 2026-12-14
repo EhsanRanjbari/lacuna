@@ -48,3 +48,5 @@ See [`desktop/README.md`](desktop/README.md) for the use and the build steps.
 MIT. See [`LICENSE`](LICENSE).
 
 The desktop program includes the Inter font, which has the SIL Open Font License 1.1. See [`desktop/src/fonts/Inter-LICENSE.txt`](desktop/src/fonts/Inter-LICENSE.txt).
+
+The pictures of the agent avatars are by RainyViolets, who released them under CC0 1.0. See [`desktop/src/avatars/LICENSE.txt`](desktop/src/avatars/LICENSE.txt).

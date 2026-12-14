@@ -1,0 +1,14 @@
+The pictures in this folder come from these two works by RainyViolets:
+
+  cat.png  "Multicolored cat (32 X 32, Full Rotation!)"
+           https://rainyvioletz.itch.io/multicolored-cat-32-x-32-full-rotation
+
+  dog.png  "Multicolored dog (32 x 32, Front/sides)"
+           https://rainyvioletz.itch.io/multicolored-dog-32-x-32-frontsides
+
+The author released the two works under Creative Commons Zero v1.0 Universal
+(CC0 1.0, a public domain dedication):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Each file is one 32 x 32 view that was cut from the sheet of the work.
+Lacuna shows the pictures also with changed colors.
