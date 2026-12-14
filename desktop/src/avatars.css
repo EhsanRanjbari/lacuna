@@ -57,6 +57,12 @@ body {
   border-color: var(--text);
 }
 
+/* The agent works: a click does not change it. */
+.agent[aria-disabled="true"] {
+  color: color-mix(in srgb, var(--text) 40%, transparent);
+  cursor: default;
+}
+
 /* The column is at the left edge of the panel. */
 .left #agents {
   align-items: flex-end;

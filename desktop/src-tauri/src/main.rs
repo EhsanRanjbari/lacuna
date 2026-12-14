@@ -78,6 +78,19 @@ impl Data {
 // make room above the text box, and the second value is the tall height in logical pixels.
 struct PanelList(Mutex<Option<(f64, f64)>>);
 
+// What the column of avatars shows. The floating panel owns these values.
+#[derive(Clone, Serialize, Deserialize)]
+struct AvatarsView {
+    agents: Vec<opencode::Agent>,
+    // The id of the agent that has the mark.
+    current: String,
+    // The agent works, so a click must not change it.
+    locked: bool,
+    // The column opened now. The backend sets this value.
+    #[serde(default)]
+    fresh: bool,
+}
+
 // The column of avatars: the number of avatars that it shows (None when it is closed), and
 // whether the panel has the keyboard focus.
 struct Avatars {
@@ -309,7 +322,9 @@ fn place_avatars(app: &AppHandle) {
     ) else {
         return;
     };
-    let (Ok(position), Ok(size)) = (panel.outer_position(), panel.outer_size()) else {
+    // The inner area is the card that the user sees. The outer area of the window has an
+    // edge at the left, at the right and at the bottom that does not show.
+    let (Ok(position), Ok(size)) = (panel.inner_position(), panel.inner_size()) else {
         return;
     };
     let scale = panel.scale_factor().unwrap_or(1.0);
@@ -338,32 +353,49 @@ fn hide_panel_windows(app: &AppHandle) {
     }
 }
 
-// Shows the column with this number of avatars, or hides it with 0.
+// Shows the column of avatars with these values, or hides it with no values.
 #[tauri::command]
-fn set_avatars(app: AppHandle, window: WebviewWindow, count: u32) -> Result<(), String> {
+fn set_avatars(
+    app: AppHandle,
+    window: WebviewWindow,
+    view: Option<AvatarsView>,
+) -> Result<(), String> {
     if window.label() != "panel" {
         return Err("This window cannot show the agents.".into());
     }
     let Some(avatars) = app.get_webview_window("avatars") else {
         return Err("The agents window is not available.".into());
     };
-    if count == 0 {
+    let Some(mut view) = view.filter(|view| !view.agents.is_empty()) else {
         *app.state::<Avatars>().count.lock().unwrap() = None;
         let _ = avatars.hide();
         return Ok(());
+    };
+    // The panel can hide during the call that read the agents.
+    if !window.is_visible().unwrap_or(false) {
+        return Ok(());
     }
-    *app.state::<Avatars>().count.lock().unwrap() = Some(count);
+    view.fresh = app
+        .state::<Avatars>()
+        .count
+        .lock()
+        .unwrap()
+        .replace(view.agents.len() as u32)
+        .is_none();
+    let _ = app.emit_to("avatars", "avatars-view", &view);
     place_avatars(&app);
-    let _ = avatars.show();
-    // The panel hides when it loses the focus, so the focus must stay there.
-    let _ = window.set_focus();
+    if view.fresh {
+        let _ = avatars.show();
+        // The panel hides when it loses the focus, so the focus must stay there.
+        let _ = window.set_focus();
+    }
     Ok(())
 }
 
 // A click on an avatar: tells the floating panel which agent the user selected.
 #[tauri::command]
 fn pick_agent(app: AppHandle, window: WebviewWindow, agent: String) -> Result<(), String> {
-    if window.label() != "avatars" {
+    if window.label() != "avatars" || agent.len() > 80 {
         return Err("This window cannot select an agent.".into());
     }
     app.emit_to("panel", "agent-picked", agent)
@@ -458,13 +490,47 @@ async fn send_to_opencode(
     connection: State<'_, opencode::Connection>,
     text: String,
     session: Option<String>,
+    agent: Option<String>,
 ) -> Result<opencode::Sent, String> {
     let settings = opencode_settings(&window, &store)?;
     let text = text.trim();
     if text.is_empty() {
         return Err("There is no text to send.".into());
     }
-    opencode::send(&connection, &settings, text, session.as_deref()).await
+    // The agent is for a new session only. A session that exists keeps its agent.
+    let agent = agent.filter(|_| session.is_none());
+    opencode::send(
+        &connection,
+        &settings,
+        text,
+        session.as_deref(),
+        agent.as_deref(),
+    )
+    .await
+}
+
+// The agents that the user can select for the session, or for a new session.
+#[tauri::command]
+async fn opencode_agents(
+    window: WebviewWindow,
+    store: State<'_, Store>,
+    connection: State<'_, opencode::Connection>,
+    session: Option<String>,
+) -> Result<Vec<opencode::Agent>, String> {
+    let settings = opencode_settings(&window, &store)?;
+    opencode::agents(&connection, &settings, session.as_deref()).await
+}
+
+#[tauri::command]
+async fn set_opencode_agent(
+    window: WebviewWindow,
+    store: State<'_, Store>,
+    connection: State<'_, opencode::Connection>,
+    session: String,
+    agent: String,
+) -> Result<(), String> {
+    let settings = opencode_settings(&window, &store)?;
+    opencode::set_agent(&connection, &settings, &session, &agent).await
 }
 
 // Reads the conversation of a session of OpenCode.
@@ -715,6 +781,8 @@ fn main() {
             reply_to_opencode_permission,
             opencode_sessions,
             hide_panel,
+            opencode_agents,
+            set_opencode_agent,
             set_avatars,
             pick_agent
         ])

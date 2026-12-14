@@ -28,8 +28,19 @@ let color = COLORS[0];
 let view = "none";
 // The column of avatars at the edge of the panel shows.
 let avatarsOpen = false;
-// The agent that the user selected from the avatars.
+// The agent of the session, or the agent for the next new session. Empty is the default agent.
 let agentId = "";
+// The agents that the user can select: [{ id, name, description }]. null: not read yet.
+let agents = null;
+// The session for which the agents were read: its folder decides which agents there are.
+// undefined: the agents must be read again.
+let agentsFor;
+// The values that the column of avatars got last.
+let avatarsSent = "null";
+// Counts the changes of the agent, to drop a read that started before a change.
+let agentChanges = 0;
+// A change of the agent of the session is in progress.
+let agentBusy = false;
 // The folder of the settings. A new session works in it.
 let agentFolder = "";
 // The rows of the list of sessions: { id, title, folder, updated, active }.
@@ -53,6 +64,7 @@ let sessionId = null;
 const EMPTY_CHAT = {
   title: "",
   folder: "",
+  agent: "",
   messages: [],
   status: "done",
   activity: "",
@@ -405,6 +417,9 @@ function selectSession(row) {
   stopPoll();
   stopSessions();
   sessionId = row.id;
+  // The agent of the session is not known until the first read.
+  agentId = "";
+  agentChanges += 1;
   chat = { ...EMPTY_CHAT, title: row.title, folder: row.folder };
   pendingPrompts = [];
   answered.clear();
@@ -520,10 +535,13 @@ async function pollOnce() {
   if (pollBusy || !sessionId) return;
   pollBusy = true;
   const session = sessionId;
+  const changes = agentChanges;
   try {
     const next = await invoke("opencode_conversation", { session });
     // The user started a new session or left the conversation during the call.
     if (session !== sessionId) return;
+    // The agent follows the session, but not from a read that is older than a change.
+    if (changes === agentChanges && !agentBusy) agentId = next.agent;
     // A subagent worked or a request waited at the last read.
     const busyBefore = chat.subagents || chat.permissions.length > 0;
     chat = next;
@@ -632,7 +650,7 @@ function renderMode() {
   const attention = !agentError && !sending && waiting();
   if (agentError) modeLabel.textContent = agentError;
   else if (sending) modeLabel.textContent = "Sending…";
-  else modeLabel.textContent = attention ? "Permission required" : agentId || "Agent";
+  else modeLabel.textContent = attention ? "Permission required" : agentName();
   modeLabel.title = agentError;
   modeLabel.classList.toggle("failed", agentError !== "");
   modeLabel.classList.toggle("attention", attention);
@@ -642,9 +660,10 @@ function renderMode() {
   sessionsButton.hidden = !agentMode;
   sessionsButton.disabled = sending;
   agentsButton.hidden = !agentMode;
-  agentsButton.setAttribute("aria-expanded", String(avatarsOpen));
   // The avatars are for the agent mode only.
-  if (!agentMode) setAvatars(false);
+  if (!agentMode) avatarsOpen = false;
+  agentsButton.setAttribute("aria-expanded", String(avatarsOpen));
+  syncAvatars();
   renderHead();
 
   // The button shows the word "Save" in the note mode and a send icon in the agent mode.
@@ -655,12 +674,81 @@ function renderMode() {
   text.placeholder = agentMode ? "Ask the agent…" : "Write a note…";
 }
 
-// Shows or hides the column of avatars. The number is a test value: the column has four tabs.
-function setAvatars(open) {
-  if (open === avatarsOpen) return;
-  avatarsOpen = open;
-  agentsButton.setAttribute("aria-expanded", String(open));
-  invoke("set_avatars", { count: open ? 4 : 0 });
+// The name of the agent for the bar. The default agent has the general word.
+function agentName() {
+  if (!agentId) return "Agent";
+  const agent = (agents || []).find((item) => item.id === agentId);
+  return agent ? agent.name : agentId;
+}
+
+// The agent cannot change now: OpenCode would use the new agent in the middle of a turn.
+function agentLocked() {
+  return sending || working || waiting() || agentBusy;
+}
+
+// Reads the agents for the session that shows.
+async function readAgents() {
+  const session = sessionId;
+  try {
+    const list = await invoke("opencode_agents", { session });
+    if (session !== agentsFor) return;
+    agents = list;
+    if (avatarsOpen && list.length === 0) {
+      avatarsOpen = false;
+      agentError = "OpenCode has no agents for this folder.";
+    }
+  } catch (error) {
+    if (session !== agentsFor) return;
+    agents = null;
+    avatarsOpen = false;
+    agentError = String(error);
+  }
+  renderMode();
+}
+
+// Gives the column of avatars what it must show. Each render of the bar calls this function.
+function syncAvatars() {
+  if (avatarsOpen && agentsFor !== sessionId) {
+    // The list can be for a different folder. The old list shows until the new one is
+    // there, and the backend refuses an agent that the session cannot have.
+    agentsFor = sessionId;
+    readAgents();
+  }
+  const view =
+    avatarsOpen && agents
+      ? // The default agent of OpenCode is "build".
+        { agents, current: agentId || "build", locked: agentLocked() }
+      : null;
+  const next = JSON.stringify(view);
+  if (next === avatarsSent) return;
+  avatarsSent = next;
+  invoke("set_avatars", { view }).catch(() => {});
+}
+
+// The user selected an agent in the column of avatars.
+async function pickAgent(id) {
+  if (!avatarsOpen || agentLocked() || !(agents || []).some((agent) => agent.id === id)) return;
+  agentChanges += 1;
+  agentError = "";
+  const session = sessionId;
+  if (session === null) {
+    // The next new session starts with this agent.
+    agentId = id;
+    renderMode();
+    return;
+  }
+  agentBusy = true;
+  renderMode();
+  try {
+    await invoke("set_opencode_agent", { session, agent: id });
+    if (session === sessionId) agentId = id;
+  } catch (error) {
+    if (session === sessionId) agentError = String(error);
+  } finally {
+    agentBusy = false;
+    agentChanges += 1;
+    renderMode();
+  }
 }
 
 // Changes between the note mode and the agent mode. The text stays.
@@ -682,6 +770,7 @@ async function load() {
   resetView();
   // The backend hid the column of avatars with the panel.
   avatarsOpen = false;
+  avatarsSent = "null";
   stopPoll();
   // Each open starts in the note mode, so that a note cannot go to an agent by accident.
   // A send that is in progress, or that failed while the panel was hidden, stays visible.
@@ -705,6 +794,7 @@ async function load() {
     chat = EMPTY_CHAT;
     pendingPrompts = [];
     working = false;
+    agentId = "";
   }
   renderColors();
   renderMode();
@@ -721,7 +811,12 @@ async function sendPrompt() {
   renderMode();
   try {
     const fresh = sessionId === null;
-    const result = await invoke("send_to_opencode", { text: sent, session: sessionId });
+    const result = await invoke("send_to_opencode", {
+      text: sent,
+      session: sessionId,
+      // A new session starts with the agent that the user selected.
+      agent: fresh && agentId ? agentId : null,
+    });
     sessionId = result.session;
     // The prompt shows at once. OpenCode puts it into the conversation some time later.
     pendingPrompts.push({ id: result.message, role: "user", text: sent.trim() });
@@ -771,13 +866,13 @@ modeButton.addEventListener("click", () => setAgentMode(!agentMode));
 newButton.addEventListener("click", newSession);
 sessionsButton.addEventListener("click", toggleSessions);
 agentsButton.addEventListener("click", () => {
-  setAvatars(!avatarsOpen);
+  avatarsOpen = !avatarsOpen;
+  // Each open reads the agents again: the user can add one in OpenCode.
+  agentsFor = undefined;
+  renderMode();
   text.focus();
 });
-listen("agent-picked", (event) => {
-  agentId = String(event.payload);
-  renderMode();
-});
+listen("agent-picked", (event) => pickAgent(String(event.payload)));
 
 // A click in the list of sessions must not stop the typing.
 sessionsEl.addEventListener("mouseup", (event) => {
