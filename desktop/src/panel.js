@@ -12,6 +12,7 @@ const modeLabel = document.getElementById("mode-label");
 const newButton = document.getElementById("new-session");
 const chatEl = document.getElementById("chat");
 const sessionsButton = document.getElementById("sessions-button");
+const agentsButton = document.getElementById("agents-button");
 const sessionsEl = document.getElementById("sessions");
 const sessionHead = document.getElementById("session-head");
 
@@ -25,6 +26,10 @@ let color = COLORS[0];
 // What shows below the text box: "none", "list" (the notes), "chat" (the conversation) or
 // "sessions" (the list of the sessions of the agent).
 let view = "none";
+// The column of avatars at the edge of the panel shows.
+let avatarsOpen = false;
+// The agent that the user selected from the avatars.
+let agentId = "";
 // The folder of the settings. A new session works in it.
 let agentFolder = "";
 // The rows of the list of sessions: { id, title, folder, updated, active }.
@@ -627,7 +632,7 @@ function renderMode() {
   const attention = !agentError && !sending && waiting();
   if (agentError) modeLabel.textContent = agentError;
   else if (sending) modeLabel.textContent = "Sending…";
-  else modeLabel.textContent = attention ? "Permission required" : "Agent";
+  else modeLabel.textContent = attention ? "Permission required" : agentId || "Agent";
   modeLabel.title = agentError;
   modeLabel.classList.toggle("failed", agentError !== "");
   modeLabel.classList.toggle("attention", attention);
@@ -636,6 +641,10 @@ function renderMode() {
   newButton.disabled = sending;
   sessionsButton.hidden = !agentMode;
   sessionsButton.disabled = sending;
+  agentsButton.hidden = !agentMode;
+  agentsButton.setAttribute("aria-expanded", String(avatarsOpen));
+  // The avatars are for the agent mode only.
+  if (!agentMode) setAvatars(false);
   renderHead();
 
   // The button shows the word "Save" in the note mode and a send icon in the agent mode.
@@ -644,6 +653,14 @@ function renderMode() {
   else save.removeAttribute("aria-label");
   save.disabled = sending;
   text.placeholder = agentMode ? "Ask the agent…" : "Write a note…";
+}
+
+// Shows or hides the column of avatars. The number is a test value: the column has four tabs.
+function setAvatars(open) {
+  if (open === avatarsOpen) return;
+  avatarsOpen = open;
+  agentsButton.setAttribute("aria-expanded", String(open));
+  invoke("set_avatars", { count: open ? 4 : 0 });
 }
 
 // Changes between the note mode and the agent mode. The text stays.
@@ -663,6 +680,8 @@ function setAgentMode(on) {
 
 async function load() {
   resetView();
+  // The backend hid the column of avatars with the panel.
+  avatarsOpen = false;
   stopPoll();
   // Each open starts in the note mode, so that a note cannot go to an agent by accident.
   // A send that is in progress, or that failed while the panel was hidden, stays visible.
@@ -751,6 +770,14 @@ save.addEventListener("click", submit);
 modeButton.addEventListener("click", () => setAgentMode(!agentMode));
 newButton.addEventListener("click", newSession);
 sessionsButton.addEventListener("click", toggleSessions);
+agentsButton.addEventListener("click", () => {
+  setAvatars(!avatarsOpen);
+  text.focus();
+});
+listen("agent-picked", (event) => {
+  agentId = String(event.payload);
+  renderMode();
+});
 
 // A click in the list of sessions must not stop the typing.
 sessionsEl.addEventListener("mouseup", (event) => {

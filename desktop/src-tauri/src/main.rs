@@ -6,7 +6,12 @@ use std::{
     fs,
     path::{Path, PathBuf},
     str::FromStr,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    thread,
+    time::Duration,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -28,6 +33,12 @@ const PANEL_WIDTH: f64 = 340.0;
 const PANEL_HEIGHT: f64 = 140.0;
 const PANEL_LIST_HEIGHT: f64 = 420.0;
 const PANEL_CHAT_HEIGHT: f64 = 520.0;
+// The column of agent avatars at the edge of the floating panel, in logical pixels.
+// avatars.css has the same width and pitch.
+const AVATARS_WIDTH: f64 = 52.0;
+const AVATAR_PITCH: f64 = 48.0;
+// The time that the focus needs to come back to the panel after a click on an avatar.
+const FOCUS_RETURN: Duration = Duration::from_millis(120);
 const HIDDEN_ARG: &str = "--hidden";
 const DEFAULT_SHORTCUT: &str = "Control+Alt+KeyN";
 const KEY_NOT_USABLE: &str = "This key cannot be used. Try a different key.";
@@ -66,6 +77,13 @@ impl Data {
 // panel is tall, the first value is the distance in physical pixels that the panel moved up to
 // make room above the text box, and the second value is the tall height in logical pixels.
 struct PanelList(Mutex<Option<(f64, f64)>>);
+
+// The column of avatars: the number of avatars that it shows (None when it is closed), and
+// whether the panel has the keyboard focus.
+struct Avatars {
+    count: Mutex<Option<u32>>,
+    panel_focused: AtomicBool,
+}
 
 // The registered shortcut, or the reason why none is registered.
 struct Hotkey(Mutex<Result<Shortcut, String>>);
@@ -269,15 +287,104 @@ fn shrink_panel(panel: &WebviewWindow, grown: &mut Option<(f64, f64)>) {
     *grown = None;
 }
 
+// The left edge of the column of avatars: adjacent to the right edge of the panel, or to its
+// left edge if the monitor has no room at the right. The second value is true for the left.
+fn avatars_x(panel_x: f64, panel_width: f64, width: f64, monitor_right: f64) -> (f64, bool) {
+    let right = panel_x + panel_width;
+    if right + width > monitor_right {
+        (panel_x - width, true)
+    } else {
+        (right, false)
+    }
+}
+
+// Puts the column of avatars at the edge of the panel, if the column is open.
+fn place_avatars(app: &AppHandle) {
+    let Some(count) = *app.state::<Avatars>().count.lock().unwrap() else {
+        return;
+    };
+    let (Some(panel), Some(avatars)) = (
+        app.get_webview_window("panel"),
+        app.get_webview_window("avatars"),
+    ) else {
+        return;
+    };
+    let (Ok(position), Ok(size)) = (panel.outer_position(), panel.outer_size()) else {
+        return;
+    };
+    let scale = panel.scale_factor().unwrap_or(1.0);
+    let width = AVATARS_WIDTH * scale;
+    // The column is not taller than its avatars: an empty part would take clicks.
+    let height = (count as f64 * AVATAR_PITCH * scale).min(size.height as f64);
+    let monitor_right = panel
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| monitor.position().x as f64 + monitor.size().width as f64)
+        .unwrap_or(f64::MAX);
+    let (x, left) = avatars_x(position.x as f64, size.width as f64, width, monitor_right);
+    let _ = avatars.set_size(PhysicalSize::new(width, height));
+    let _ = avatars.set_position(PhysicalPosition::new(x, position.y as f64));
+    let _ = app.emit_to("avatars", "avatars-side", left);
+}
+
+// Hides the floating panel and the column of avatars.
+fn hide_panel_windows(app: &AppHandle) {
+    *app.state::<Avatars>().count.lock().unwrap() = None;
+    for label in ["avatars", "panel"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.hide();
+        }
+    }
+}
+
+// Shows the column with this number of avatars, or hides it with 0.
+#[tauri::command]
+fn set_avatars(app: AppHandle, window: WebviewWindow, count: u32) -> Result<(), String> {
+    if window.label() != "panel" {
+        return Err("This window cannot show the agents.".into());
+    }
+    let Some(avatars) = app.get_webview_window("avatars") else {
+        return Err("The agents window is not available.".into());
+    };
+    if count == 0 {
+        *app.state::<Avatars>().count.lock().unwrap() = None;
+        let _ = avatars.hide();
+        return Ok(());
+    }
+    *app.state::<Avatars>().count.lock().unwrap() = Some(count);
+    place_avatars(&app);
+    let _ = avatars.show();
+    // The panel hides when it loses the focus, so the focus must stay there.
+    let _ = window.set_focus();
+    Ok(())
+}
+
+// A click on an avatar: tells the floating panel which agent the user selected.
+#[tauri::command]
+fn pick_agent(app: AppHandle, window: WebviewWindow, agent: String) -> Result<(), String> {
+    if window.label() != "avatars" {
+        return Err("This window cannot select an agent.".into());
+    }
+    app.emit_to("panel", "agent-picked", agent)
+        .map_err(|error| error.to_string())
+}
+
 // Sets what the floating panel shows below the text box: "none", "list" (the notes) or "chat"
 // (the conversation with OpenCode). The text box stays at its place on the screen.
 // Returns true if the view is above the text box.
 #[tauri::command]
 fn set_panel_view(app: AppHandle, list: State<PanelList>, view: String) -> bool {
+    let above = resize_panel(&app, &list, &view);
+    place_avatars(&app);
+    above
+}
+
+fn resize_panel(app: &AppHandle, list: &PanelList, view: &str) -> bool {
     let Some(panel) = app.get_webview_window("panel") else {
         return false;
     };
-    let tall = match view.as_str() {
+    let tall = match view {
         "list" => PANEL_LIST_HEIGHT,
         "chat" => PANEL_CHAT_HEIGHT,
         _ => PANEL_HEIGHT,
@@ -399,9 +506,7 @@ async fn reply_to_opencode_permission(
 
 #[tauri::command]
 fn hide_panel(app: AppHandle) {
-    if let Some(panel) = app.get_webview_window("panel") {
-        let _ = panel.hide();
-    }
+    hide_panel_windows(&app);
 }
 
 fn show_main(app: &AppHandle) {
@@ -417,11 +522,12 @@ fn toggle_panel(app: &AppHandle) {
         return;
     };
     if panel.is_visible().unwrap_or(false) {
-        let _ = panel.hide();
+        hide_panel_windows(app);
         return;
     }
 
-    // Each open starts with the small panel, without the list.
+    // Each open starts with the small panel, without the list and without the avatars.
+    hide_panel_windows(app);
     *app.state::<PanelList>().0.lock().unwrap() = None;
     let _ = panel.set_size(LogicalSize::new(PANEL_WIDTH, PANEL_HEIGHT));
 
@@ -484,6 +590,10 @@ fn main() {
             let no_shortcut = hotkey.is_err();
             app.manage(Hotkey(Mutex::new(hotkey)));
             app.manage(PanelList(Mutex::new(None)));
+            app.manage(Avatars {
+                count: Mutex::new(None),
+                panel_focused: AtomicBool::new(false),
+            });
             app.manage(opencode::Connection::default());
             app.manage(Store {
                 path,
@@ -557,8 +667,31 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| match (window.label(), event) {
-            ("panel", WindowEvent::Focused(false)) => {
-                let _ = window.hide();
+            ("panel", WindowEvent::Focused(focused)) => {
+                let app = window.app_handle();
+                let avatars = app.state::<Avatars>();
+                avatars.panel_focused.store(*focused, Ordering::SeqCst);
+                if *focused {
+                    return;
+                }
+                if avatars.count.lock().unwrap().is_none() {
+                    hide_panel_windows(app);
+                    return;
+                }
+                // With the avatars open, a click on an avatar can take the focus for a
+                // moment. Hide only if the focus did not come back.
+                let app = app.clone();
+                thread::spawn(move || {
+                    thread::sleep(FOCUS_RETURN);
+                    if !app.state::<Avatars>().panel_focused.load(Ordering::SeqCst) {
+                        hide_panel_windows(&app);
+                    }
+                });
+            }
+            ("avatars", WindowEvent::Focused(true)) => {
+                if let Some(panel) = window.app_handle().get_webview_window("panel") {
+                    let _ = panel.set_focus();
+                }
             }
             ("main", WindowEvent::CloseRequested { api, .. }) => {
                 api.prevent_close();
@@ -581,7 +714,9 @@ fn main() {
             opencode_conversation,
             reply_to_opencode_permission,
             opencode_sessions,
-            hide_panel
+            hide_panel,
+            set_avatars,
+            pick_agent
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lacuna");
@@ -650,6 +785,15 @@ mod tests {
             .join("lacuna-test-missing-folder")
             .join("notes.md");
         assert!(write_export(&path, "markdown", "text").is_err());
+    }
+
+    #[test]
+    fn the_avatars_go_right_of_the_panel_or_left_at_the_monitor_edge() {
+        assert_eq!(avatars_x(100.0, 340.0, 52.0, 1920.0), (440.0, false));
+        assert_eq!(avatars_x(1528.0, 340.0, 52.0, 1920.0), (1868.0, false));
+        assert_eq!(avatars_x(1572.0, 340.0, 52.0, 1920.0), (1520.0, true));
+        // A monitor at the left of the main one has negative positions.
+        assert_eq!(avatars_x(-380.0, 340.0, 52.0, 0.0), (-432.0, true));
     }
 
     #[test]

@@ -1,0 +1,92 @@
+/* This window has no blur behind it: only the tabs show, and the area around them is clear. */
+:root {
+  --tab: rgba(244, 244, 247, 0.92);
+  --edge: rgba(0, 0, 0, 0.14);
+  --text: #17171a;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --tab: rgba(44, 44, 50, 0.92);
+    --edge: rgba(255, 255, 255, 0.2);
+    --text: #f2f2f5;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+/* main.rs has the width (52) and the pitch (48) of the column also. */
+#agents {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.agent {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 2px 0;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-left: 0;
+  border-radius: 0 12px 12px 0;
+  background: var(--tab);
+  color: var(--text);
+  font: 600 12px/1 "Segoe UI", system-ui, sans-serif;
+  cursor: pointer;
+  animation: slide 120ms ease-out backwards;
+}
+
+.agent[aria-selected="true"] {
+  border-color: var(--text);
+}
+
+/* The column is at the left edge of the panel. */
+.left #agents {
+  align-items: flex-end;
+}
+
+.left .agent {
+  border: 1px solid var(--edge);
+  border-right: 0;
+  border-radius: 12px 0 0 12px;
+  animation-name: slide-left;
+}
+
+.left .agent[aria-selected="true"] {
+  border-color: var(--text);
+}
+
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes slide-left {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent {
+    animation: none;
+  }
+}
