@@ -5,13 +5,13 @@ const agentsEl = document.getElementById("agents");
 
 const LOCKED_TEXT = "The agent works. Wait until it stops.";
 const LOOK_TEXT = "Right-click: change the avatar.";
-// The ids of the tabs that show, to know when the list changed.
+// The ids of the avatars that show, to know when the list changed.
 let shown = "";
 // The view that shows, and the look of each agent in it.
 let current = null;
 let looks = {};
 
-function tabTitle(agent, locked) {
+function avatarTitle(agent, locked) {
   const lines = [agent.name];
   const about = agent.description.split("\n")[0];
   if (about) lines.push(about);
@@ -20,7 +20,7 @@ function tabTitle(agent, locked) {
   return lines.join("\n");
 }
 
-function makeTab(agent, index) {
+function makeAvatar(agent, index) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "agent";
@@ -60,15 +60,15 @@ function render(view) {
     view.looks || {}
   );
   const ids = JSON.stringify(view.agents.map((agent) => agent.id));
-  // New tabs slide out again, so they are made only when the column opens or the list changes.
+  // New avatars slide out again, so they are made only when the column opens or the list changes.
   if (view.fresh || ids !== shown) {
     shown = ids;
-    agentsEl.replaceChildren(...view.agents.map(makeTab));
+    agentsEl.replaceChildren(...view.agents.map(makeAvatar));
     agentsEl.scrollTop = 0;
   }
   [...agentsEl.children].forEach((button, index) => {
     const agent = view.agents[index];
-    button.title = tabTitle(agent, view.locked);
+    button.title = avatarTitle(agent, view.locked);
     button.setAttribute("aria-label", agent.name);
     const { animal, hue } = avatarPicture(looks[agent.id]);
     const picture = button.firstChild;
