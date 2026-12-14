@@ -190,7 +190,8 @@ textarea::placeholder {
   opacity: 1;
 }
 
-/* The button for the list of sessions has the look of the plus. */
+/* The buttons for the agents and for the list of sessions have the look of the plus. */
+#agents-button,
 #sessions-button {
   flex: none;
   display: grid;
@@ -205,16 +206,21 @@ textarea::placeholder {
   opacity: 0.6;
 }
 
+#agents-button[hidden],
 #sessions-button[hidden] {
   display: none;
 }
 
+#agents-button:hover,
+#agents-button:focus-visible,
+#agents-button[aria-expanded="true"],
 #sessions-button:hover,
 #sessions-button:focus-visible,
 #sessions-button[aria-expanded="true"] {
   opacity: 1;
 }
 
+#agents-button:disabled,
 #sessions-button:disabled {
   cursor: default;
   opacity: 0.3;

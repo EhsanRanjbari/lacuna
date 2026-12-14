@@ -104,10 +104,17 @@ fn parse_service(text: &str) -> Result<Service, String> {
     Ok(service)
 }
 
-fn session_body(settings: &Settings) -> Result<Value, String> {
+// The body of a new session. Without an agent, OpenCode uses its default agent.
+fn session_body(settings: &Settings, agent: Option<&str>) -> Result<Value, String> {
     let mut body = json!({ "location": { "directory": settings.folder } });
     if let Some((provider, model)) = parse_model(&settings.model)? {
         body["model"] = json!({ "providerID": provider, "id": model });
+    }
+    if let Some(agent) = agent {
+        if !is_agent_id(agent) {
+            return Err(NO_SUCH_AGENT.into());
+        }
+        body["agent"] = json!(agent);
     }
     Ok(body)
 }
@@ -172,7 +179,12 @@ const NO_ANSWER: &str = "OpenCode did not answer.";
 const NOT_RUNNING: &str = "OpenCode is not running.";
 const SESSION_GONE: &str = "The session is gone. Push +.";
 // The largest number of items that OpenCode gives in one answer. Tool steps are items also.
+const NO_SUCH_AGENT: &str = "OpenCode does not have this agent.";
 const ITEM_LIMIT: usize = 200;
+// The limits of the list of agents and of its texts.
+const AGENT_COUNT: usize = 50;
+const AGENT_ID_LIMIT: usize = 80;
+const DESCRIPTION_LIMIT: usize = 200;
 // A subagent can start a subagent. The search for the root session stops after this many steps.
 const FAMILY_DEPTH: usize = 6;
 // The limits for the text of a permission request.
@@ -324,6 +336,15 @@ fn is_session_id(id: &str) -> bool {
     })
 }
 
+// An agent id goes into the body of a request and into the page.
+fn is_agent_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= AGENT_ID_LIMIT
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-./".contains(&b))
+}
+
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Sent {
     // The session that got the prompt.
@@ -338,12 +359,20 @@ pub async fn send(
     settings: &Settings,
     text: &str,
     session: Option<&str>,
+    agent: Option<&str>,
 ) -> Result<Sent, String> {
     let (id, created) = match session {
         Some(id) if is_session_id(id) => (id.to_string(), false),
         Some(_) => return Err(SESSION_GONE.into()),
         None => {
-            let body = session_body(settings)?;
+            // Only an agent that the folder of the new session has.
+            if let Some(agent) = agent {
+                let known = agents(connection, settings, None).await?;
+                if !known.iter().any(|item| item.id == agent) {
+                    return Err(NO_SUCH_AGENT.into());
+                }
+            }
+            let body = session_body(settings, agent)?;
             let answer = call(
                 connection,
                 reqwest::Method::POST,
@@ -417,6 +446,8 @@ pub struct Conversation {
     // The title and the folder of the session, so that the user sees where a prompt goes.
     pub title: String,
     pub folder: String,
+    // The agent of the session. Empty for the default agent of OpenCode.
+    pub agent: String,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -649,6 +680,7 @@ fn map_conversation(items: &[Value], active: bool) -> Conversation {
         subagents: false,
         title: String::new(),
         folder: String::new(),
+        agent: String::new(),
     }
 }
 
@@ -900,8 +932,8 @@ pub async fn conversation(connection: &Connection, session: &str) -> Result<Conv
     let active = active["data"].as_object().cloned().unwrap_or_default();
 
     // The session is read each time: its folder and its title can change.
-    let (folder, title) = match read_session(connection, session).await {
-        Ok((link, title)) => (link.directory, title),
+    let (folder, agent, title) = match read_session(connection, session).await {
+        Ok((link, title)) => (link.directory, link.agent, title),
         Err(failure) if failure.is_missing_session() => return Err(SESSION_GONE.into()),
         Err(failure) => return Err(failure.text()),
     };
@@ -935,7 +967,93 @@ pub async fn conversation(connection: &Connection, session: &str) -> Result<Conv
     conversation.subagents = subagents;
     conversation.title = title;
     conversation.folder = cut(&folder, FOLDER_LIMIT);
+    conversation.agent = if is_agent_id(&agent) {
+        agent
+    } else {
+        String::new()
+    };
     Ok(conversation)
+}
+
+// An agent that the user can select for a session.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Agent {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+}
+
+// Keeps the agents that can have a session of their own: not the hidden agents of OpenCode,
+// and not the agents that work only as subagents. The order of the service stays.
+fn map_agents(items: &[Value]) -> Vec<Agent> {
+    items
+        .iter()
+        .filter(|item| item["hidden"].as_bool() != Some(true))
+        .filter(|item| matches!(item["mode"].as_str(), Some("primary" | "all")))
+        .filter_map(|item| {
+            let id = item["id"].as_str().filter(|id| is_agent_id(id))?;
+            let name = item["name"].as_str().map(str::trim).unwrap_or_default();
+            Some(Agent {
+                id: id.to_string(),
+                name: cut(if name.is_empty() { id } else { name }, NAME_LIMIT),
+                description: cut(
+                    item["description"].as_str().unwrap_or_default().trim(),
+                    DESCRIPTION_LIMIT,
+                ),
+            })
+        })
+        .take(AGENT_COUNT)
+        .collect()
+}
+
+// Reads the agents of the folder of the session, or of the folder of the settings if there
+// is no session. A folder can have agents of its own.
+pub async fn agents(
+    connection: &Connection,
+    settings: &Settings,
+    session: Option<&str>,
+) -> Result<Vec<Agent>, String> {
+    let folder = match session {
+        Some(id) if is_session_id(id) => match read_session(connection, id).await {
+            Ok((link, _)) if link.directory.starts_with('/') => link.directory,
+            Ok(_) => settings.folder.clone(),
+            Err(failure) if failure.is_missing_session() => return Err(SESSION_GONE.into()),
+            Err(failure) => return Err(failure.text()),
+        },
+        Some(_) => return Err(SESSION_GONE.into()),
+        None => settings.folder.clone(),
+    };
+    let path = format!("/api/agent?location[directory]={}", encode_path(&folder));
+    let answer = call(connection, reqwest::Method::GET, &path, None)
+        .await
+        .map_err(|failure| failure.text())?;
+    Ok(map_agents(
+        answer["data"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
+    ))
+}
+
+// Changes the agent of a session. OpenCode uses the new agent from its next model call on.
+pub async fn set_agent(
+    connection: &Connection,
+    settings: &Settings,
+    session: &str,
+    agent: &str,
+) -> Result<(), String> {
+    // Only an agent that the session can have now: the page got its list some time before.
+    let known = agents(connection, settings, Some(session)).await?;
+    if !known.iter().any(|item| item.id == agent) {
+        return Err(NO_SUCH_AGENT.into());
+    }
+    let path = format!("/api/session/{session}/agent");
+    let body = json!({ "agent": agent });
+    match call(connection, reqwest::Method::POST, &path, Some(&body)).await {
+        Ok(_) => Ok(()),
+        Err(failure) if failure.is_missing_session() => Err(SESSION_GONE.into()),
+        Err(failure) => Err(failure.text()),
+    }
 }
 
 #[cfg(test)]
@@ -1030,16 +1148,97 @@ mod tests {
     #[test]
     fn the_session_body_has_the_folder_and_an_optional_model() {
         assert_eq!(
-            session_body(&settings(true, "/home/you/project", "")).unwrap(),
+            session_body(&settings(true, "/home/you/project", ""), None).unwrap(),
             json!({ "location": { "directory": "/home/you/project" } })
         );
         assert_eq!(
-            session_body(&settings(true, "/p", "amazon-bedrock/model-1")).unwrap(),
+            session_body(&settings(true, "/p", "amazon-bedrock/model-1"), None).unwrap(),
             json!({
                 "location": { "directory": "/p" },
                 "model": { "providerID": "amazon-bedrock", "id": "model-1" }
             })
         );
+    }
+
+    #[test]
+    fn the_session_body_has_an_optional_agent() {
+        assert_eq!(
+            session_body(&settings(true, "/p", ""), Some("plan")).unwrap(),
+            json!({ "location": { "directory": "/p" }, "agent": "plan" })
+        );
+        assert!(session_body(&settings(true, "/p", ""), Some("a b")).is_err());
+    }
+
+    #[test]
+    fn an_agent_id_has_only_safe_characters() {
+        for id in ["build", "Bed_suka", "team/review-1.2", &"a".repeat(80)] {
+            assert!(is_agent_id(id), "{id}");
+        }
+        for id in ["", "a b", "a\"b", "a?b", "<b>", "é", &"a".repeat(81)] {
+            assert!(!is_agent_id(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_agents_that_can_have_a_session_are_kept_in_order() {
+        let items = json!([
+            { "id": "build", "name": "Build", "description": " The default agent. ", "mode": "primary", "hidden": false },
+            { "id": "explore", "name": "Explore", "mode": "subagent", "hidden": false },
+            { "id": "title", "name": "Title", "mode": "primary", "hidden": true },
+            { "id": "my_agent", "name": "", "mode": "all" },
+            { "id": "bad id", "name": "Bad", "mode": "all" },
+            { "id": "no-mode", "name": "No mode" },
+            { "id": "long", "name": "n".repeat(100), "description": "d".repeat(300), "mode": "all" }
+        ]);
+        let agents = map_agents(items.as_array().unwrap());
+        let ids: Vec<&str> = agents.iter().map(|agent| agent.id.as_str()).collect();
+        assert_eq!(ids, ["build", "my_agent", "long"]);
+        assert_eq!(agents[0].name, "Build");
+        assert_eq!(agents[0].description, "The default agent.");
+        // An agent with no name shows its id.
+        assert_eq!(agents[1].name, "my_agent");
+        assert_eq!(agents[2].name.len(), NAME_LIMIT);
+        assert_eq!(agents[2].description.len(), DESCRIPTION_LIMIT);
+    }
+
+    // Reads the agents of a folder. Run it by hand: set LACUNA_TEST_FOLDER to a folder in WSL,
+    // then `cargo test -- --ignored live_agents --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_agents() {
+        let folder = std::env::var("LACUNA_TEST_FOLDER").expect("LACUNA_TEST_FOLDER");
+        let connection = Connection::default();
+        let list =
+            tauri::async_runtime::block_on(agents(&connection, &settings(true, &folder, ""), None))
+                .unwrap();
+        for agent in &list {
+            println!("{} | {} | {}", agent.id, agent.name, agent.description);
+        }
+        assert!(!list.is_empty());
+    }
+
+    // Changes the agent of a session that exists, and reads it back. Run it by hand: set
+    // LACUNA_TEST_SESSION and LACUNA_TEST_AGENT, then
+    // `cargo test -- --ignored live_set_agent --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_set_agent() {
+        let session = std::env::var("LACUNA_TEST_SESSION").expect("LACUNA_TEST_SESSION");
+        let agent = std::env::var("LACUNA_TEST_AGENT").expect("LACUNA_TEST_AGENT");
+        let connection = Connection::default();
+        tauri::async_runtime::block_on(async {
+            let settings = settings(true, "/", "");
+            set_agent(&connection, &settings, &session, &agent)
+                .await
+                .unwrap();
+            let now = conversation(&connection, &session).await.unwrap();
+            println!("agent={:?}", now.agent);
+            assert_eq!(now.agent, agent);
+            assert_eq!(
+                set_agent(&connection, &settings, &session, "no-such-agent").await,
+                Err(NO_SUCH_AGENT.to_string())
+            );
+        });
     }
 
     #[test]
@@ -1525,6 +1724,8 @@ mod tests {
         let folder = std::env::var("LACUNA_TEST_FOLDER").expect("LACUNA_TEST_FOLDER");
         let model = std::env::var("LACUNA_TEST_MODEL").unwrap_or_default();
         let settings = settings(true, &folder, &model);
+        // Optional: the agent of the new session.
+        let agent = std::env::var("LACUNA_TEST_AGENT").ok();
         let connection = Connection::default();
         tauri::async_runtime::block_on(async {
             let first = send(
@@ -1532,6 +1733,7 @@ mod tests {
                 &settings,
                 "This is a test from Lacuna. Reply with the single word ONE.",
                 None,
+                agent.as_deref(),
             )
             .await
             .unwrap();
@@ -1574,6 +1776,7 @@ mod tests {
                 &settings,
                 "Now reply with the single word TWO.",
                 Some(&first.session),
+                None,
             )
             .await
             .unwrap();
@@ -1588,7 +1791,14 @@ mod tests {
                 Err(SESSION_GONE.to_string())
             );
             assert_eq!(
-                send(&connection, &settings, "x", Some("ses_doesnotexist000")).await,
+                send(
+                    &connection,
+                    &settings,
+                    "x",
+                    Some("ses_doesnotexist000"),
+                    None
+                )
+                .await,
                 Err(SESSION_GONE.to_string())
             );
         });

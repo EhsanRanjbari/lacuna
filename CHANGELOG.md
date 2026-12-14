@@ -7,6 +7,10 @@ The Chrome extension in `chrome/` is not part of the releases.
 
 ## [Unreleased]
 
+### Added
+
+- A list of the agents of OpenCode at the edge of the floating panel. A click on an agent selects it for the session that shows, or for the next new session. The bar shows the name of the selected agent.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added
