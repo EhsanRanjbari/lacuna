@@ -3,6 +3,7 @@
 mod opencode;
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     str::FromStr,
@@ -89,6 +90,10 @@ struct AvatarsView {
     // The column opened now. The backend sets this value.
     #[serde(default)]
     fresh: bool,
+    // The looks that the user selected: the id of an agent and the number of its look.
+    // The backend sets this value.
+    #[serde(default)]
+    looks: BTreeMap<String, u8>,
 }
 
 // The column of avatars: the number of avatars that it shows (None when it is closed), and
@@ -359,6 +364,7 @@ fn hide_panel_windows(app: &AppHandle) {
 fn set_avatars(
     app: AppHandle,
     window: WebviewWindow,
+    store: State<Store>,
     view: Option<AvatarsView>,
 ) -> Result<(), String> {
     if window.label() != "panel" {
@@ -383,6 +389,7 @@ fn set_avatars(
         .unwrap()
         .replace(view.agents.len() as u32)
         .is_none();
+    view.looks = store.data.lock().unwrap().opencode.avatars.clone();
     let _ = app.emit_to("avatars", "avatars-view", &view);
     place_avatars(&app);
     if view.fresh {
@@ -391,6 +398,23 @@ fn set_avatars(
         let _ = window.set_focus();
     }
     Ok(())
+}
+
+// A right click on an avatar: keeps the look that the user selected for the agent.
+#[tauri::command]
+fn set_agent_avatar(
+    app: AppHandle,
+    window: WebviewWindow,
+    store: State<Store>,
+    agent: String,
+    look: u8,
+) -> Result<(), String> {
+    if window.label() != "avatars" {
+        return Err("This window cannot change an avatar.".into());
+    }
+    let mut settings = store.data.lock().unwrap().opencode.clone();
+    settings.set_avatar(&agent, look)?;
+    store.update(&app, |data| data.opencode = settings)
 }
 
 // A click on an avatar: tells the floating panel which agent the user selected.
@@ -462,11 +486,12 @@ fn set_opencode_settings(
     folder: String,
     model: String,
 ) -> Result<(), String> {
-    let settings = opencode::Settings {
-        enabled,
-        folder: folder.trim().to_string(),
-        model: model.trim().to_string(),
-    };
+    let settings = store
+        .data
+        .lock()
+        .unwrap()
+        .opencode
+        .changed(enabled, &folder, &model);
     settings.validate()?;
     // With the feature off, the password of OpenCode must not stay in memory.
     if !settings.enabled {
@@ -785,7 +810,8 @@ fn main() {
             opencode_agents,
             set_opencode_agent,
             set_avatars,
-            pick_agent
+            pick_agent,
+            set_agent_avatar
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lacuna");

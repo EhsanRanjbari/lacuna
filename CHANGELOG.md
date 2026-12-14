@@ -10,6 +10,7 @@ The Chrome extension in `chrome/` is not part of the releases.
 ### Added
 
 - A list of the agents of OpenCode at the edge of the floating panel. A click on an agent selects it for the session that shows, or for the next new session. The bar shows the name of the selected agent.
+- Each agent shows as a pixel-art cat or dog. A right-click on an avatar changes its look.
 
 ## [0.3.0] - 2026-12-09
 
