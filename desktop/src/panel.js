@@ -771,6 +771,8 @@ async function load() {
   // The backend hid the column of avatars with the panel.
   avatarsOpen = false;
   avatarsSent = "null";
+  // A call that ended after the panel opened can have opened the column again.
+  invoke("set_avatars", { view: null }).catch(() => {});
   stopPoll();
   // Each open starts in the note mode, so that a note cannot go to an agent by accident.
   // A send that is in progress, or that failed while the panel was hidden, stays visible.

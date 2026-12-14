@@ -330,7 +330,7 @@ fn place_avatars(app: &AppHandle) {
     let scale = panel.scale_factor().unwrap_or(1.0);
     let width = AVATARS_WIDTH * scale;
     // The column is not taller than its avatars: an empty part would take clicks.
-    let height = (count as f64 * AVATAR_PITCH * scale).min(size.height as f64);
+    let height = (count as f64 * AVATAR_PITCH).min(size.height as f64 / scale);
     let monitor_right = panel
         .current_monitor()
         .ok()
@@ -338,7 +338,8 @@ fn place_avatars(app: &AppHandle) {
         .map(|monitor| monitor.position().x as f64 + monitor.size().width as f64)
         .unwrap_or(f64::MAX);
     let (x, left) = avatars_x(position.x as f64, size.width as f64, width, monitor_right);
-    let _ = avatars.set_size(PhysicalSize::new(width, height));
+    // A logical size: the window can be on a monitor with a different scale until it moves.
+    let _ = avatars.set_size(LogicalSize::new(AVATARS_WIDTH, height));
     let _ = avatars.set_position(PhysicalPosition::new(x, position.y as f64));
     let _ = app.emit_to("avatars", "avatars-side", left);
 }

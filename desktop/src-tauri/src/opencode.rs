@@ -365,6 +365,13 @@ pub async fn send(
         Some(id) if is_session_id(id) => (id.to_string(), false),
         Some(_) => return Err(SESSION_GONE.into()),
         None => {
+            // Only an agent that the folder of the new session has.
+            if let Some(agent) = agent {
+                let known = agents(connection, settings, None).await?;
+                if !known.iter().any(|item| item.id == agent) {
+                    return Err(NO_SUCH_AGENT.into());
+                }
+            }
             let body = session_body(settings, agent)?;
             let answer = call(
                 connection,
