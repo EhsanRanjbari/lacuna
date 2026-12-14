@@ -13,10 +13,11 @@ function avatarHash(text) {
 // agent gets a look from its id, or the next free look if a different agent has that one,
 // so that two agents have the same look only when the list has more agents than looks.
 function avatarLooks(ids, chosen) {
-  const looks = {};
+  // No inherited names: an agent can have an id such as "constructor".
+  const looks = Object.create(null);
   const used = new Set();
   for (const id of ids) {
-    const look = chosen[id];
+    const look = Object.hasOwn(chosen, id) ? chosen[id] : undefined;
     if (Number.isInteger(look) && look >= 0 && look < AVATAR_LOOKS) {
       looks[id] = look;
       used.add(look);
@@ -32,6 +33,18 @@ function avatarLooks(ids, chosen) {
     used.add(look);
   }
   return looks;
+}
+
+// The look after the look of this agent, without the looks of the other agents, so that a
+// change of one avatar does not move a different one. With no free look, it is the next look.
+function nextAvatarLook(looks, id) {
+  const used = new Set(Object.keys(looks).filter((other) => other !== id).map((other) => looks[other]));
+  const next = (looks[id] + 1) % AVATAR_LOOKS;
+  let look = next;
+  for (let step = 0; step < AVATAR_LOOKS && used.has(look); step += 1) {
+    look = (look + 1) % AVATAR_LOOKS;
+  }
+  return used.has(look) || look === looks[id] ? next : look;
 }
 
 // The picture file and the turn of the colors, in degrees, of a look.

@@ -7,8 +7,8 @@ const vm = require("node:vm");
 // avatar.js is a plain browser script, so load it into a sandbox.
 const source = fs.readFileSync(path.join(__dirname, "../src/avatar.js"), "utf8");
 const sandbox = {};
-vm.runInNewContext(`${source}; this.api = { AVATAR_LOOKS, avatarLooks, avatarPicture };`, sandbox);
-const { AVATAR_LOOKS, avatarLooks, avatarPicture } = sandbox.api;
+vm.runInNewContext(`${source}; this.api = { AVATAR_LOOKS, avatarLooks, avatarPicture, nextAvatarLook };`, sandbox);
+const { AVATAR_LOOKS, avatarLooks, avatarPicture, nextAvatarLook } = sandbox.api;
 
 const IDS = ["build", "plan", "Bed_suka", "Bed_sulan", "Bed_sulize", "Bed_suriewer"];
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -43,6 +43,38 @@ test("keeps the look that the user selected, and the others go around it", () =>
 test("ignores a selected look that is not valid", () => {
   const free = plain(avatarLooks(IDS, {}));
   assert.deepEqual(plain(avatarLooks(IDS, { build: 12, plan: -1, Bed_suka: "3", other: 2 })), free);
+});
+
+test("gives a look to an agent whose id is a name that each object has", () => {
+  const ids = ["constructor", "toString", "valueOf", "__proto__"];
+  const looks = avatarLooks(ids, {});
+  for (const id of ids) {
+    assert.ok(Number.isInteger(looks[id]) && looks[id] >= 0 && looks[id] < AVATAR_LOOKS, id);
+    assert.ok(Number.isInteger(nextAvatarLook(looks, id)), id);
+  }
+  assert.equal(new Set(ids.map((id) => looks[id])).size, ids.length);
+});
+
+test("a change of one avatar does not move a different one", () => {
+  const chosen = {};
+  let looks = avatarLooks(IDS, chosen);
+  const seen = new Set([looks.plan]);
+  for (let click = 0; click < AVATAR_LOOKS; click += 1) {
+    const others = IDS.filter((id) => id !== "plan").map((id) => looks[id]);
+    chosen.plan = nextAvatarLook(looks, "plan");
+    looks = avatarLooks(IDS, chosen);
+    assert.equal(looks.plan, chosen.plan);
+    assert.deepEqual(IDS.filter((id) => id !== "plan").map((id) => looks[id]), others);
+    seen.add(looks.plan);
+  }
+  // The clicks go through all looks that the other five agents do not have.
+  assert.equal(seen.size, AVATAR_LOOKS - 5);
+});
+
+test("with no free look, a change goes to the next look", () => {
+  const many = Array.from({ length: 12 }, (_, index) => `agent-${index}`);
+  const looks = avatarLooks(many, {});
+  assert.equal(nextAvatarLook(looks, "agent-0"), (looks["agent-0"] + 1) % AVATAR_LOOKS);
 });
 
 test("gives a look to each agent also when there are more agents than looks", () => {

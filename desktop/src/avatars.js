@@ -39,7 +39,7 @@ function makeTab(agent, index) {
   });
   // A right click gives the agent the next look, and the backend keeps it.
   button.addEventListener("contextmenu", async () => {
-    const look = (looks[agent.id] + 1) % AVATAR_LOOKS;
+    const look = nextAvatarLook(looks, agent.id);
     try {
       await invoke("set_agent_avatar", { agent: agent.id, look });
     } catch {
