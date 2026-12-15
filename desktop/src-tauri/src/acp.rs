@@ -9,7 +9,7 @@
 
 use std::{
     collections::HashMap,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::windows::process::CommandExt,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{mpsc, Arc, Mutex},
@@ -49,11 +49,15 @@ const FOLDER_LIMIT: usize = 200;
 const ID_LIMIT: usize = 100;
 const LINE_SIZE_LIMIT: usize = 4_000_000;
 // A permission request that is larger than this cannot be permitted from the panel, because
-// the user does not see all of it. opencode.rs has the same limits.
-const RESOURCE_LIMIT: usize = 300;
+// the user does not see all of it. One text can use the full size: the panel is the only
+// place where the user can answer, and a real shell command can be long.
 const RESOURCE_COUNT: usize = 20;
 const TOTAL_LIMIT: usize = 1500;
 const LINE_LIMIT: usize = 20;
+// The maximum numbers of what waits or runs at one time, and of the answers of a request.
+const PENDING_COUNT: usize = 20;
+const TOOL_COUNT: usize = 50;
+const CHOICE_COUNT: usize = 10;
 
 fn cut(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
@@ -178,6 +182,9 @@ fn apply_update(state: &mut State, update: &Value) {
             let Some(id) = update["toolCallId"].as_str() else {
                 return;
             };
+            // The list has the cut id, so the compare must use it also.
+            let id = cut(id, ID_LIMIT);
+            let id = id.as_str();
             let ended = matches!(update["status"].as_str(), Some("completed" | "failed"));
             // An update often has only the fields that changed, so the name can be missing.
             let before = session
@@ -192,7 +199,10 @@ fn apply_update(state: &mut State, update: &Value) {
                     .map(|kind| cut(kind, NAME_LIMIT))
                     .or(before)
                     .unwrap_or_else(|| "tool".to_string());
-                session.tools.push((cut(id, ID_LIMIT), name));
+                session.tools.push((id.to_string(), name));
+                if session.tools.len() > TOOL_COUNT {
+                    session.tools.remove(0);
+                }
             }
         }
         "session_info_update" => {
@@ -205,9 +215,11 @@ fn apply_update(state: &mut State, update: &Value) {
     }
 }
 
-// The texts of a permission request: the command, or the title and the paths.
+// The texts of a permission request. For a shell command, the command says all. For each
+// other tool, the title and the paths show also: a field "command" can be one word there.
 fn request_resources(tool: &Value) -> Vec<String> {
-    if let Some(command) = tool["rawInput"]["command"].as_str() {
+    let command = tool["rawInput"]["command"].as_str();
+    if let (Some(command), Some("execute")) = (command, tool["kind"].as_str()) {
         return vec![command.to_string()];
     }
     let mut resources = Vec::new();
@@ -219,6 +231,11 @@ fn request_resources(tool: &Value) -> Vec<String> {
             if !resources.iter().any(|text| text == path) {
                 resources.push(path.to_string());
             }
+        }
+    }
+    if let Some(command) = command {
+        if !resources.iter().any(|text| text == command) {
+            resources.push(command.to_string());
         }
     }
     resources
@@ -233,10 +250,15 @@ fn map_permission(rpc_id: &Value, params: &Value, id: String) -> Pending {
         .flatten()
         .filter_map(|option| {
             Some(Choice {
-                id: option["optionId"].as_str()?.to_string(),
-                kind: option["kind"].as_str()?.to_string(),
+                // The answer must have the full id, so a long id is not usable.
+                id: option["optionId"]
+                    .as_str()
+                    .filter(|id| id.len() <= ID_LIMIT)?
+                    .to_string(),
+                kind: cut(option["kind"].as_str()?, NAME_LIMIT),
             })
         })
+        .take(CHOICE_COUNT)
         .collect();
     // The name of the "always" option says what the agent program will permit later.
     let always = params["options"]
@@ -246,7 +268,7 @@ fn map_permission(rpc_id: &Value, params: &Value, id: String) -> Pending {
         .find(|option| option["kind"] == "allow_always")
         .map(|option| option["name"].as_str().unwrap_or_default().to_string());
     let resources = request_resources(tool);
-    let too_long = |text: &String| text.chars().count() > RESOURCE_LIMIT;
+    let too_long = |text: &String| text.chars().count() > TOTAL_LIMIT;
     let characters: usize = resources.iter().map(|text| text.chars().count()).sum();
     let lines = resources.len()
         + resources
@@ -255,7 +277,6 @@ fn map_permission(rpc_id: &Value, params: &Value, id: String) -> Pending {
             .sum::<usize>();
     let complete = !resources.is_empty()
         && resources.len() <= RESOURCE_COUNT
-        && !resources.iter().any(too_long)
         && !always.iter().any(too_long)
         && characters <= TOTAL_LIMIT
         && lines <= LINE_LIMIT
@@ -268,14 +289,14 @@ fn map_permission(rpc_id: &Value, params: &Value, id: String) -> Pending {
             resources: resources
                 .iter()
                 .take(RESOURCE_COUNT)
-                .map(|text| cut(text, RESOURCE_LIMIT))
+                .map(|text| cut(text, TOTAL_LIMIT))
                 .collect(),
             more: resources.len().saturating_sub(RESOURCE_COUNT),
             agent: String::new(),
             save: always
                 .iter()
                 .filter(|name| !name.is_empty())
-                .map(|name| cut(name, RESOURCE_LIMIT))
+                .map(|name| cut(name, TOTAL_LIMIT))
                 .collect(),
             complete,
             always: always.is_some(),
@@ -325,7 +346,12 @@ fn handle_line(state: &mut State, line: &str) -> Vec<Value> {
         return Vec::new();
     };
     let method = message["method"].as_str();
-    let id = message.get("id").filter(|id| !id.is_null());
+    // An id is a number or a short text. The answer to a request repeats it.
+    let id = message.get("id").filter(|id| match id {
+        Value::Number(_) => true,
+        Value::String(text) => text.len() <= ID_LIMIT,
+        _ => false,
+    });
     let ours = |state: &State, params: &Value| {
         state
             .session
@@ -336,7 +362,11 @@ fn handle_line(state: &mut State, line: &str) -> Vec<Value> {
         // A request of the agent program.
         (Some("session/request_permission"), Some(id)) => {
             let params = &message["params"];
-            if !ours(state, params) {
+            let full = state
+                .session
+                .as_ref()
+                .is_some_and(|session| session.permissions.len() >= PENDING_COUNT);
+            if !ours(state, params) || full {
                 return vec![answer_message(id, None)];
             }
             let item = state.item("perm");
@@ -501,16 +531,24 @@ impl Client {
         let client = self.clone();
         thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
-            let mut line = String::new();
+            let mut bytes = Vec::new();
+            // The rest of a line that was too long is still in the pipe.
+            let mut skipping = false;
             loop {
-                line.clear();
-                match reader.read_line(&mut line) {
+                bytes.clear();
+                // The limit is on the read, so that a line with no end cannot fill the memory.
+                let limit = LINE_SIZE_LIMIT as u64 + 1;
+                match reader.by_ref().take(limit).read_until(b'\n', &mut bytes) {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {}
                 }
-                if line.len() > LINE_SIZE_LIMIT {
+                let whole = bytes.last() == Some(&b'\n');
+                if skipping || !whole {
+                    // A last line with no end is not a message of the protocol.
+                    skipping = !whole;
                     continue;
                 }
+                let line = String::from_utf8_lossy(&bytes);
                 let answers = {
                     let mut state = client.state.lock().unwrap();
                     // A process that was stopped can still have lines in its pipe.
@@ -567,10 +605,10 @@ impl Client {
 
     // The process that runs, or a new one. No text of the user goes to a new process before
     // it answered `initialize`.
-    fn start(&self) -> Result<Arc<Mutex<ChildStdin>>, String> {
+    fn start(&self) -> Result<(Arc<Mutex<ChildStdin>>, u64), String> {
         let _starting = self.starting.lock().unwrap();
         if let Some(running) = self.running.lock().unwrap().as_ref() {
-            return Ok(running.stdin.clone());
+            return Ok((running.stdin.clone(), running.number));
         }
         // An interactive login shell: tools such as nvm put node on the path only there.
         let mut child = Command::new("wsl.exe")
@@ -592,12 +630,17 @@ impl Client {
             *numbers += 1;
             *numbers
         };
-        self.state.lock().unwrap().process = number;
-        *self.running.lock().unwrap() = Some(Running {
-            number,
-            child,
-            stdin: stdin.clone(),
-        });
+        {
+            // The two values change together, so that a stop sees both or none. This is the
+            // only place that takes the two locks, in this order.
+            let mut running = self.running.lock().unwrap();
+            self.state.lock().unwrap().process = number;
+            *running = Some(Running {
+                number,
+                child,
+                stdin: stdin.clone(),
+            });
+        }
         self.read(number, stdout, stdin.clone());
 
         let answer = self.call(
@@ -622,7 +665,7 @@ impl Client {
             .as_ref()
             .is_some_and(|running| running.number == number);
         if usable && ours {
-            return Ok(stdin);
+            return Ok((stdin, number));
         }
         if ours {
             self.stop();
@@ -652,7 +695,7 @@ impl Client {
         text: &str,
         session: Option<&str>,
     ) -> Result<Sent, String> {
-        let stdin = match session {
+        let (stdin, number) = match session {
             Some(id) => {
                 {
                     let state = self.state.lock().unwrap();
@@ -664,12 +707,12 @@ impl Client {
                     }
                 }
                 match self.running.lock().unwrap().as_ref() {
-                    Some(running) => running.stdin.clone(),
+                    Some(running) => (running.stdin.clone(), running.number),
                     None => return Err(STOPPED_SESSION.into()),
                 }
             }
             None => {
-                let stdin = self.start()?;
+                let (stdin, number) = self.start()?;
                 // The old session ends: the user cannot go back to it.
                 let ending = drop_session(&mut self.state.lock().unwrap());
                 write(&stdin, &ending)?;
@@ -684,17 +727,28 @@ impl Client {
                     .filter(|id| !id.is_empty() && id.len() <= ID_LIMIT)
                     .ok_or(UNREADABLE)?
                     .to_string();
-                self.state.lock().unwrap().session = Some(Session {
+                let mut state = self.state.lock().unwrap();
+                // A stop during the call took the process away.
+                if state.process != number {
+                    return Err(STOPPED.into());
+                }
+                state.session = Some(Session {
                     id,
                     folder: settings.folder.clone(),
                     ..Session::default()
                 });
-                stdin
+                drop(state);
+                (stdin, number)
             }
         };
 
         let (session, message, prompt) = {
             let mut state = self.state.lock().unwrap();
+            // The session must not start to work for a process that is gone: nothing would
+            // end that turn.
+            if state.process != number {
+                return Err(STOPPED_SESSION.into());
+            }
             let message = state.item("p");
             let call = state.call_id();
             let Some(session) = state.session.as_mut().filter(|session| !session.stopped) else {
@@ -1149,6 +1203,76 @@ mod tests {
         assert!(!pending.permission.always && pending.permission.save.is_empty());
     }
 
+    // A tool that is not the shell can have a field "command" that is only one word.
+    #[test]
+    fn only_a_shell_command_shows_alone() {
+        let params = json!({
+            "sessionId": ID,
+            "toolCall": {
+                "title": "files: create", "kind": "other",
+                "rawInput": { "command": "create", "path": "/home/you/.ssh/config" },
+                "locations": [{ "path": "/home/you/.ssh/config" }]
+            },
+            "options": [{ "optionId": "yes", "name": "Allow", "kind": "allow_once" }]
+        });
+        let pending = map_permission(&json!(4), &params, "perm-1".into());
+        assert_eq!(
+            pending.permission.resources,
+            ["files: create", "/home/you/.ssh/config", "create"]
+        );
+    }
+
+    #[test]
+    fn a_broken_agent_program_cannot_fill_the_memory() {
+        let mut state = state();
+        start_turn(&mut state, 5);
+        // More requests than the panel can show are cancelled.
+        for index in 0..PENDING_COUNT + 2 {
+            let request = permission_request().replace("\"id\":0", &format!("\"id\":{index}"));
+            let answers = handle_line(&mut state, &request);
+            assert_eq!(
+                answers.len(),
+                usize::from(index >= PENDING_COUNT),
+                "{index}"
+            );
+        }
+        assert_eq!(session(&state).permissions.len(), PENDING_COUNT);
+        // A request with an id that is not a number or a short text gets no answer.
+        let odd = permission_request().replace("\"id\":0", "\"id\":{\"a\":[1,2,3]}");
+        assert!(handle_line(&mut state, &odd).is_empty());
+        assert_eq!(session(&state).permissions.len(), PENDING_COUNT);
+        // A tool with a long id leaves the list when it ends.
+        let long = "t".repeat(ID_LIMIT + 50);
+        let call = |status: &str| {
+            update(json!({
+                "sessionUpdate": "tool_call", "toolCallId": long, "status": status, "kind": "read"
+            }))
+        };
+        handle_line(&mut state, &call("pending"));
+        assert_eq!(session(&state).tools.len(), 1);
+        handle_line(&mut state, &call("completed"));
+        assert!(session(&state).tools.is_empty());
+        for index in 0..TOOL_COUNT + 5 {
+            handle_line(
+                &mut state,
+                &update(json!({
+                    "sessionUpdate": "tool_call", "toolCallId": format!("t{index}"), "status": "pending"
+                })),
+            );
+        }
+        assert_eq!(session(&state).tools.len(), TOOL_COUNT);
+        // Many answers: only the first ones are kept, and an answer with a long id is not usable.
+        let options: Vec<Value> = (0..CHOICE_COUNT + 5)
+            .map(|index| json!({ "optionId": format!("o{index}"), "name": "n", "kind": "allow_once" }))
+            .chain([json!({ "optionId": "x".repeat(ID_LIMIT + 1), "name": "n", "kind": "reject_once" })])
+            .collect();
+        let params = json!({ "sessionId": ID, "toolCall": { "title": "t" }, "options": options });
+        assert_eq!(
+            map_permission(&json!(1), &params, "p".into()).choices.len(),
+            CHOICE_COUNT
+        );
+    }
+
     #[test]
     fn a_request_that_does_not_show_in_full_is_not_complete() {
         let request = |command: String, options: Value| {
@@ -1164,9 +1288,13 @@ mod tests {
             { "optionId": "r", "name": "No", "kind": "reject_once" }
         ]);
         assert!(request("ls".into(), options.clone()).complete);
-        let long = request("x".repeat(RESOURCE_LIMIT + 1), options.clone());
+        // A long command of one line shows in full and can be permitted.
+        let real = request("x".repeat(TOTAL_LIMIT), options.clone());
+        assert!(real.complete);
+        assert_eq!(real.resources[0].len(), TOTAL_LIMIT);
+        let long = request("x".repeat(TOTAL_LIMIT + 1), options.clone());
         assert!(!long.complete);
-        assert_eq!(long.resources[0].len(), RESOURCE_LIMIT);
+        assert_eq!(long.resources[0].len(), TOTAL_LIMIT);
         assert!(!request("a\n".repeat(LINE_LIMIT), options.clone()).complete);
         // Nothing to show, or no option that permits one time.
         let empty = json!({ "sessionId": ID, "toolCall": {}, "options": options });

@@ -21,7 +21,7 @@ The floating panel can send a prompt to a coding agent and show the conversation
 
 To switch it on, open the list of notes and click **Turn on** in the row "Agent" at the bottom. A click on the word "Agent" shows and hides the settings:
 
-- **Program:** OpenCode or Claude Code. A change stops the session that the panel shows.
+- **Program:** OpenCode or Claude Code. After a change, the panel forgets the session that it shows. A session of Claude Code also stops. A session of OpenCode continues in OpenCode.
 - **Folder:** the folder in WSL in which each new session works, for example `/home/you/project`. It must exist.
 - **Model:** for OpenCode only. `provider/model`, or empty for the default model of OpenCode. OpenCode does not check this value when the session is made, so a wrong value shows only as an error in the session.
 
@@ -59,7 +59,7 @@ Lacuna starts Claude Code in WSL at the first prompt and talks to it with the [A
 
 What Claude Code needs in the default WSL distribution:
 
-- Claude Code is installed, and you are logged in (`claude auth login`).
+- Claude Code is installed, and you are logged in (`claude auth login`). Lacuna was not tested without an installed Claude Code.
 - `node` 22 or newer and `npx` are on the path of an interactive shell. Lacuna starts the adapter `@agentclientprotocol/claude-agent-acp` with `npx`, in a fixed version. The first start downloads it and can need a minute; the bar shows "Starting the agent…".
 
 The differences to OpenCode:
@@ -68,7 +68,7 @@ The differences to OpenCode:
 - Claude Code runs only while Lacuna runs. **Quit**, "Turn off" and a change of the program stop it and its session.
 - **+** stops the work of the session that shows, because you cannot go back to it. With OpenCode, the old session continues.
 - Claude Code asks for a permission as your Claude Code settings say. With the permission mode "auto", tools can run with no request. Lacuna does not change that mode.
-- A permission request shows the answers that Claude Code gives. "Always allow" shows only if the request has that answer, and the line below the buttons says what it permits.
+- A permission request shows the answers that Claude Code gives. "Always allow" shows only if the request has that answer, and the line below the buttons says what it permits. A request of more than 20 lines or 1500 characters can only be rejected, because Claude Code has no other place for the answer here.
 - A second prompt must wait until the agent stops.
 - Each new session of Claude Code has a start cost on your Claude account.
 

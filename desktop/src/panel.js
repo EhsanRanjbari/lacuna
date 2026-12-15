@@ -202,7 +202,11 @@ function permissionNotice() {
       hint.textContent = "Sending…";
     } else if (!request.complete) {
       // The user must not permit a command that the panel shows only in part.
-      hint.textContent = "Too long to show in full. Reject it here, or answer in the agent program.";
+      // OpenCode has its own window for the answer. A program that Lacuna starts has none.
+      hint.textContent =
+        agentKind === "opencode"
+          ? "Too long to show in full. Reject it here, or answer in the agent program."
+          : "Too long to show in full. It can only be rejected.";
     } else if (request.save.length > 0) {
       hint.textContent = `Always allow: ${request.save.join(", ")}`;
     }
