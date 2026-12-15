@@ -6,6 +6,10 @@ A release is made by the workflow `.github/workflows/release.yml`. A version tag
 - `Lacuna_<version>_x64-portable.zip`: the program and the license files
 - `SHA256SUMS.txt`: the checksums of the two files
 
+## Before a release
+
+Look for a new version of the Claude Code adapter (`npm view @agentclientprotocol/claude-agent-acp version`). Lacuna starts a fixed version, which is in `CLAUDE_CODE_COMMAND` in `desktop/src-tauri/src/acp.rs`. To change it, change the constant, run the hand-run test `live_acp` (it costs money on the Claude account), and do a test of a permission request in the program.
+
 ## Steps
 
 1. Make a pull request with these two changes, and merge it:

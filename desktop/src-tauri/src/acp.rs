@@ -734,6 +734,26 @@ impl Client {
         Ok(Sent { session, message })
     }
 
+    // Forgets the session and ends its work in the agent program.
+    pub fn close(&self, session: &str) {
+        let ending = {
+            let mut state = self.state.lock().unwrap();
+            if !state.session.as_ref().is_some_and(|now| now.id == session) {
+                return;
+            }
+            drop_session(&mut state)
+        };
+        let stdin = self
+            .running
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|running| running.stdin.clone());
+        if let Some(stdin) = stdin {
+            let _ = write(&stdin, &ending);
+        }
+    }
+
     // The conversation of the session, as it is in the memory now.
     pub fn conversation(&self, session: &str) -> Result<Conversation, String> {
         let state = self.state.lock().unwrap();

@@ -283,6 +283,7 @@ kbd {
   display: none;
 }
 
+#opencode-fields select,
 #opencode-fields input {
   width: 100%;
   height: 26px;
@@ -295,6 +296,11 @@ kbd {
   outline: none;
 }
 
+#opencode-fields input[hidden] {
+  display: none;
+}
+
+#opencode-fields select:focus,
 #opencode-fields input:focus {
   border-color: var(--accent);
 }

@@ -636,6 +636,27 @@ async fn harness_sessions(
     }
 }
 
+// The panel does not show the session any more. OpenCode keeps its sessions, and the user
+// can go back to them. Claude Code has no list of sessions here, so the work of the session
+// stops.
+#[tauri::command]
+async fn harness_close(
+    window: WebviewWindow,
+    store: State<'_, Store>,
+    client: State<'_, acp::Client>,
+    session: String,
+) -> Result<(), String> {
+    if opencode_settings(&window, &store)?.kind == harness::Kind::ClaudeCode {
+        let client = client.inner().clone();
+        blocking(move || {
+            client.close(&session);
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
 // Answers a permission request of the agent: "once", "always" or "reject".
 #[tauri::command]
 async fn harness_reply(
@@ -869,6 +890,7 @@ fn main() {
             harness_send,
             harness_conversation,
             harness_reply,
+            harness_close,
             harness_sessions,
             hide_panel,
             harness_agents,

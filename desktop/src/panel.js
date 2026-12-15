@@ -43,6 +43,11 @@ let agentChanges = 0;
 let agentBusy = false;
 // The folder of the settings. A new session works in it.
 let agentFolder = "";
+// The program of the agent in the settings: "opencode" or "claude-code".
+let agentKind = "opencode";
+// What that program can do for the panel. A control with no function does not show.
+const ALL_FEATURES = { sessions: true, agents: true };
+let features = ALL_FEATURES;
 // The rows of the list of sessions: { id, title, folder, updated, active }.
 let sessionRows = [];
 let sessionsTimer = 0;
@@ -56,6 +61,8 @@ let agentEnabled = false;
 // The panel sends the text to the agent. If not, it saves the text as a note.
 let agentMode = false;
 let sending = false;
+// The send starts the program of the agent first, which needs more time.
+let starting = false;
 let agentError = "";
 // The session of OpenCode that the next prompt goes to. null makes a new session.
 let sessionId = null;
@@ -182,10 +189,9 @@ function permissionNotice() {
     const answers = document.createElement("div");
     answers.className = "answers";
     if (request.complete) {
-      answers.append(
-        answerButton(request, "Allow once", "once", true),
-        answerButton(request, "Always allow", "always", false)
-      );
+      answers.append(answerButton(request, "Allow once", "once", true));
+      // Not each request has this answer.
+      if (request.always) answers.append(answerButton(request, "Always allow", "always", false));
     }
     answers.append(answerButton(request, "Reject", "reject", false));
     notice.append(answers);
@@ -198,7 +204,7 @@ function permissionNotice() {
       // The user must not permit a command that the panel shows only in part.
       hint.textContent = "Too long to show in full. Reject it here, or answer in the agent program.";
     } else if (request.save.length > 0) {
-      hint.textContent = `Always allow stores for this project: ${request.save.join(", ")}`;
+      hint.textContent = `Always allow: ${request.save.join(", ")}`;
     }
     if (hint.textContent) notice.append(hint);
   }
@@ -619,14 +625,22 @@ function showChat() {
 }
 
 // Forgets the session. The next prompt makes a new session.
-function newSession() {
-  if (sending) return;
+// Takes the session out of the panel. With `close`, the program of the agent is told: a
+// program with no list of sessions then stops the work of the session, because the user
+// cannot go back to it.
+function forgetSession(close) {
   stopPoll();
+  if (close && sessionId) invoke("harness_close", { session: sessionId }).catch(() => {});
   sessionId = null;
   chat = EMPTY_CHAT;
   pendingPrompts = [];
   answered.clear();
   working = false;
+}
+
+function newSession() {
+  if (sending) return;
+  forgetSession(true);
   agentError = "";
   setView("none");
   renderChat();
@@ -649,7 +663,7 @@ function renderMode() {
   // The order: an error, then a send in progress, then a permission request.
   const attention = !agentError && !sending && waiting();
   if (agentError) modeLabel.textContent = agentError;
-  else if (sending) modeLabel.textContent = "Sending…";
+  else if (sending) modeLabel.textContent = starting ? "Starting the agent…" : "Sending…";
   else modeLabel.textContent = attention ? "Permission required" : agentName();
   modeLabel.title = agentError;
   modeLabel.classList.toggle("failed", agentError !== "");
@@ -657,11 +671,11 @@ function renderMode() {
 
   newButton.hidden = !agentMode || sessionId === null;
   newButton.disabled = sending;
-  sessionsButton.hidden = !agentMode;
+  sessionsButton.hidden = !agentMode || !features.sessions;
   sessionsButton.disabled = sending;
-  agentsButton.hidden = !agentMode;
-  // The avatars are for the agent mode only.
-  if (!agentMode) avatarsOpen = false;
+  agentsButton.hidden = !agentMode || !features.agents;
+  // The avatars are for the agent mode only, and for a program that has agents.
+  if (!agentMode || !features.agents) avatarsOpen = false;
   agentsButton.setAttribute("aria-expanded", String(avatarsOpen));
   syncAvatars();
   renderHead();
@@ -788,14 +802,27 @@ async function load() {
   color = data.color || COLORS[0];
   agentEnabled = data.opencode.enabled;
   agentFolder = data.opencode.folder;
+  const kind = data.opencode.kind || "opencode";
+  if (kind !== agentKind && !sending) {
+    // The session is of the program that was selected before. It cannot continue here.
+    agentKind = kind;
+    features = ALL_FEATURES;
+    // The backend stopped the old program when the setting changed.
+    forgetSession(false);
+    agentId = "";
+  }
+  if (agentEnabled) {
+    // The last value stays until the new one is there. After a failure, all controls show.
+    invoke("harness_features")
+      .then((next) => (features = next))
+      .catch(() => (features = ALL_FEATURES))
+      .then(renderMode);
+  }
   if (!agentEnabled && !sending) {
     // With the feature off, the session and its conversation are forgotten.
     agentMode = false;
     agentError = "";
-    sessionId = null;
-    chat = EMPTY_CHAT;
-    pendingPrompts = [];
-    working = false;
+    forgetSession(false);
     agentId = "";
   }
   renderColors();
@@ -809,6 +836,7 @@ async function sendPrompt() {
   const sent = text.value;
   if (sending || !sent.trim()) return;
   sending = true;
+  starting = agentKind !== "opencode" && sessionId === null;
   agentError = "";
   renderMode();
   try {
@@ -839,6 +867,7 @@ async function sendPrompt() {
     keepMode = !document.hasFocus();
   } finally {
     sending = false;
+    starting = false;
     renderMode();
     text.focus();
   }

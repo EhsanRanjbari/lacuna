@@ -18,6 +18,7 @@ const opencodeToggleEl = document.getElementById("opencode-toggle");
 const opencodeFieldsEl = document.getElementById("opencode-fields");
 const opencodeFolderEl = document.getElementById("opencode-folder");
 const opencodeModelEl = document.getElementById("opencode-model");
+const opencodeKindEl = document.getElementById("opencode-kind");
 const opencodeMessageEl = document.getElementById("opencode-message");
 
 const EXPORT_ICON =
@@ -35,8 +36,10 @@ let exportTimer = 0;
 let shortcut = { shortcut: "", error: null };
 let recording = false;
 let shortcutMessage = "";
-// The OpenCode settings from the backend: { enabled, folder, model }.
-let opencode = { enabled: false, folder: "", model: "" };
+// The agent settings from the backend: { enabled, folder, model, kind }. The kind is the
+// program of the agent: "opencode" or "claude-code".
+let opencode = { enabled: false, folder: "", model: "", kind: "opencode" };
+const KIND_NAMES = { opencode: "OpenCode", "claude-code": "Claude Code" };
 // The user clicked "Turn on", but the folder is not valid yet. The fields show for the setup.
 let opencodeSetup = false;
 // The user opened the two fields with a click on the word "Agent".
@@ -222,8 +225,9 @@ changeEl.addEventListener("blur", () => stopRecording());
 window.addEventListener("blur", () => stopRecording());
 
 function renderOpencode() {
-  // The row names the program of the agent. OpenCode is the only one now.
-  opencodeStateEl.textContent = opencode.enabled ? "OpenCode, on" : "OpenCode, off";
+  // The row names the program of the agent.
+  const name = KIND_NAMES[opencode.kind] || KIND_NAMES.opencode;
+  opencodeStateEl.textContent = `${name}, ${opencode.enabled ? "on" : "off"}`;
   opencodeToggleEl.textContent = opencode.enabled ? "Turn off" : "Turn on";
   // The fields show when the user opened them, during the setup, and for a value that was refused.
   const hidden = !opencodeOpen && !opencodeSetup && !opencodeInvalid;
@@ -235,7 +239,10 @@ function renderOpencode() {
   if (!opencodeInvalid) {
     if (!inUse(opencodeFolderEl)) opencodeFolderEl.value = opencode.folder;
     if (!inUse(opencodeModelEl)) opencodeModelEl.value = opencode.model;
+    opencodeKindEl.value = opencode.kind in KIND_NAMES ? opencode.kind : "opencode";
   }
+  // The model is a setting of OpenCode only.
+  opencodeModelEl.hidden = opencodeKindEl.value !== "opencode";
   opencodeMessageEl.textContent = opencodeMessage;
   opencodeMessageEl.hidden = !opencodeMessage;
 }
@@ -308,6 +315,7 @@ function opencodeFields(enabled) {
     enabled,
     folder: opencodeFolderEl.value.trim(),
     model: opencodeModelEl.value.trim(),
+    kind: opencodeKindEl.value,
   };
 }
 
@@ -332,12 +340,13 @@ opencodeToggleEl.addEventListener("click", async () => {
   opencodeFolderEl.focus();
 });
 
-for (const field of [opencodeFolderEl, opencodeModelEl]) {
+for (const field of [opencodeFolderEl, opencodeModelEl, opencodeKindEl]) {
   field.addEventListener("change", () => {
     // "Turn off" hides the fields, and a hidden field loses the focus. That must not save.
     if (opencodeFieldsEl.hidden) return;
     saveOpencode(opencodeFields(opencode.enabled || opencodeSetup));
   });
+  if (field === opencodeKindEl) continue;
   field.addEventListener("keydown", (event) => {
     if (event.key === "Enter") field.blur();
   });
