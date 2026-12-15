@@ -1,8 +1,38 @@
 // The types that the floating panel gets from a harness: the program of the coding agent.
-// OpenCode is the only harness now, so these types have the form of OpenCode. A second
-// harness did not prove them yet.
+// The types have the form of OpenCode, which was the first harness.
 
 use serde::{Deserialize, Serialize};
+
+// The harness that the agent mode uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Kind {
+    // The OpenCode service that runs in WSL.
+    #[default]
+    #[serde(rename = "opencode")]
+    OpenCode,
+    // Claude Code, which Lacuna starts in WSL and talks to with the Agent Client Protocol.
+    #[serde(rename = "claude-code")]
+    ClaudeCode,
+}
+
+// What the harness can do for the panel. The panel hides a control that has no function.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Features {
+    // A list of the sessions, to continue an old one.
+    pub sessions: bool,
+    // A list of the agents, to select one for a session.
+    pub agents: bool,
+}
+
+impl Kind {
+    pub fn features(self) -> Features {
+        let all = self == Kind::OpenCode;
+        Features {
+            sessions: all,
+            agents: all,
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Sent {
@@ -12,7 +42,7 @@ pub struct Sent {
     pub message: String,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Message {
     pub id: String,
     // "user" or "assistant".
@@ -44,7 +74,7 @@ pub struct Conversation {
     pub agent: String,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Permission {
     pub id: String,
     // What the agent wants to do, for example "shell".
@@ -55,11 +85,14 @@ pub struct Permission {
     pub more: usize,
     // The subagent that asks. Empty if the agent of the session itself asks.
     pub agent: String,
-    // The patterns that OpenCode stores as permitted when the answer is "always".
+    // What the harness permits later when the answer is "always": the patterns that OpenCode
+    // stores, or the name of that answer in a different harness.
     pub save: Vec<String>,
     // False if a part of the request was cut for the page. Such a request cannot be
     // permitted from the panel, because the user does not see all of it.
     pub complete: bool,
+    // The request has the answer "always".
+    pub always: bool,
 }
 
 // One row of the list of sessions.

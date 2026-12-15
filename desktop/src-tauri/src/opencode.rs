@@ -19,7 +19,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::harness::{Agent, Conversation, Message, Permission, Sent, SessionRow};
+use crate::harness::{Agent, Conversation, Kind, Message, Permission, Sent, SessionRow};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 // No quotes in this script: Windows and WSL do not agree on how to pass them.
@@ -40,6 +40,8 @@ pub struct Settings {
     pub model: String,
     // The avatar looks that the user selected: the id of an agent and the number of its look.
     pub avatars: BTreeMap<String, u8>,
+    // The harness. A file of an older version has no value, which means OpenCode.
+    pub kind: Kind,
 }
 
 // The number of avatar looks. avatar.js has the same number.
@@ -48,12 +50,13 @@ const AVATAR_COUNT: usize = 200;
 
 impl Settings {
     // The settings with new values from the notes window. The avatar looks stay.
-    pub fn changed(&self, enabled: bool, folder: &str, model: &str) -> Settings {
+    pub fn changed(&self, enabled: bool, folder: &str, model: &str, kind: Kind) -> Settings {
         Settings {
             enabled,
             folder: folder.trim().to_string(),
             model: model.trim().to_string(),
             avatars: self.avatars.clone(),
+            kind,
         }
     }
 
@@ -79,17 +82,21 @@ impl Settings {
                 "The folder must be a full path in WSL, for example /home/you/project.".into(),
             );
         }
-        parse_model(&self.model).map(|_| ())
+        // The model is a setting of OpenCode only.
+        if self.kind == Kind::OpenCode {
+            parse_model(&self.model)?;
+        }
+        Ok(())
     }
 }
 
 // The command is for the floating panel only, and only when the user switched the feature on.
 pub fn check_caller(window: &str, settings: &Settings) -> Result<(), String> {
     if window != "panel" {
-        return Err("This window cannot send to OpenCode.".into());
+        return Err("This window cannot use the agent.".into());
     }
     if !settings.enabled {
-        return Err("OpenCode is off in the settings.".into());
+        return Err("The agent is off in the settings.".into());
     }
     settings.validate()
 }
@@ -532,6 +539,7 @@ fn map_permission(request: &Value, agent: &str) -> Permission {
             .map(|text| cut(text, RESOURCE_LIMIT))
             .collect(),
         complete,
+        always: true,
     }
 }
 
@@ -1017,14 +1025,40 @@ mod tests {
             folder: folder.into(),
             model: model.into(),
             avatars: BTreeMap::new(),
+            kind: Kind::OpenCode,
         }
+    }
+
+    #[test]
+    fn the_model_is_checked_only_for_opencode() {
+        let mut settings = settings(true, "/p", "no-slash");
+        assert!(settings.validate().is_err());
+        settings.kind = Kind::ClaudeCode;
+        assert_eq!(settings.validate(), Ok(()));
+        // The folder rule is the same.
+        settings.folder = "relative".into();
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn the_kind_has_fixed_names_in_the_file() {
+        let old: Settings =
+            serde_json::from_str(r#"{ "enabled": true, "folder": "/p", "model": "" }"#).unwrap();
+        assert_eq!(old.kind, Kind::OpenCode);
+        let new: Settings = serde_json::from_str(r#"{ "kind": "claude-code" }"#).unwrap();
+        assert_eq!(new.kind, Kind::ClaudeCode);
+        assert_eq!(serde_json::to_value(Kind::OpenCode).unwrap(), "opencode");
+        assert!(serde_json::from_str::<Settings>(r#"{ "kind": "other" }"#).is_err());
+        assert!(Kind::OpenCode.features().sessions && Kind::OpenCode.features().agents);
+        assert!(!Kind::ClaudeCode.features().sessions && !Kind::ClaudeCode.features().agents);
     }
 
     #[test]
     fn a_change_of_the_settings_keeps_the_avatars() {
         let mut old = settings(true, "/p", "");
         old.set_avatar("plan", 3).unwrap();
-        let new = old.changed(false, " /q ", " a/b ");
+        let new = old.changed(false, " /q ", " a/b ", Kind::ClaudeCode);
+        assert_eq!(new.kind, Kind::ClaudeCode);
         assert_eq!(
             (new.enabled, new.folder.as_str(), new.model.as_str()),
             (false, "/q", "a/b")
@@ -1511,6 +1545,7 @@ mod tests {
                 agent: "Bed_suka".into(),
                 save: vec!["cat *".into()],
                 complete: true,
+                always: true,
             }
         );
     }
