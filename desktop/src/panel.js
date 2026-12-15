@@ -127,7 +127,7 @@ async function replyPermission(id, decision) {
   renderChat();
   renderMode();
   try {
-    await invoke("reply_to_opencode_permission", { session, request: id, decision });
+    await invoke("harness_reply", { session, request: id, decision });
     // The user started a new session during the reply. The result is not for this state.
     if (session !== sessionId) return;
     answered.add(id);
@@ -196,7 +196,7 @@ function permissionNotice() {
       hint.textContent = "Sending…";
     } else if (!request.complete) {
       // The user must not permit a command that the panel shows only in part.
-      hint.textContent = "Too long to show in full. Reject it here, or answer in OpenCode.";
+      hint.textContent = "Too long to show in full. Reject it here, or answer in the agent program.";
     } else if (request.save.length > 0) {
       hint.textContent = `Always allow stores for this project: ${request.save.join(", ")}`;
     }
@@ -359,7 +359,7 @@ async function readSessions() {
   if (sessionsBusy) return;
   sessionsBusy = true;
   try {
-    const rows = await invoke("opencode_sessions");
+    const rows = await invoke("harness_sessions");
     // The user closed the list during the read.
     if (view !== "sessions") return;
     const first = !sessionsLoaded;
@@ -537,7 +537,7 @@ async function pollOnce() {
   const session = sessionId;
   const changes = agentChanges;
   try {
-    const next = await invoke("opencode_conversation", { session });
+    const next = await invoke("harness_conversation", { session });
     // The user started a new session or left the conversation during the call.
     if (session !== sessionId) return;
     // The agent follows the session, but not from a read that is older than a change.
@@ -577,7 +577,7 @@ async function pollOnce() {
       } else if (next.status === "failed") {
         agentError = next.error;
       } else if (!started && sentAt && !ranSinceSend) {
-        agentError = "OpenCode did not start the agent.";
+        agentError = "The agent did not start.";
       }
     }
     renderChat();
@@ -690,12 +690,12 @@ function agentLocked() {
 async function readAgents() {
   const session = sessionId;
   try {
-    const list = await invoke("opencode_agents", { session });
+    const list = await invoke("harness_agents", { session });
     if (session !== agentsFor) return;
     agents = list;
     if (avatarsOpen && list.length === 0) {
       avatarsOpen = false;
-      agentError = "OpenCode has no agents for this folder.";
+      agentError = "There are no agents for this folder.";
     }
   } catch (error) {
     if (session !== agentsFor) return;
@@ -740,7 +740,7 @@ async function pickAgent(id) {
   agentBusy = true;
   renderMode();
   try {
-    await invoke("set_opencode_agent", { session, agent: id });
+    await invoke("harness_set_agent", { session, agent: id });
     if (session === sessionId) agentId = id;
   } catch (error) {
     if (session === sessionId) agentError = String(error);
@@ -813,7 +813,7 @@ async function sendPrompt() {
   renderMode();
   try {
     const fresh = sessionId === null;
-    const result = await invoke("send_to_opencode", {
+    const result = await invoke("harness_send", {
       text: sent,
       session: sessionId,
       // A new session starts with the agent that the user selected.

@@ -19,6 +19,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::harness::{Agent, Conversation, Message, Permission, Sent, SessionRow};
+
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 // No quotes in this script: Windows and WSL do not agree on how to pass them.
 const SERVICE_FILE_SCRIPT: &str = "cat ${XDG_STATE_HOME:-$HOME/.local/state}/opencode/service.json";
@@ -373,14 +375,6 @@ fn is_agent_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_-./".contains(&b))
 }
 
-#[derive(Debug, PartialEq, Serialize)]
-pub struct Sent {
-    // The session that got the prompt.
-    pub session: String,
-    // The id of the prompt in that session.
-    pub message: String,
-}
-
 // Sends the text to the session, or to a new session if there is none.
 pub async fn send(
     connection: &Connection,
@@ -444,56 +438,6 @@ pub async fn send(
             Err(failure.text())
         }
     }
-}
-
-#[derive(Debug, PartialEq, Serialize)]
-pub struct Message {
-    pub id: String,
-    // "user" or "assistant".
-    pub role: &'static str,
-    pub text: String,
-}
-
-#[derive(Debug, PartialEq, Serialize)]
-pub struct Conversation {
-    // The messages that have text, oldest first.
-    pub messages: Vec<Message>,
-    // "working", "done" or "failed".
-    pub status: &'static str,
-    // The tool that runs now, for example "shell". Empty if none runs.
-    pub activity: String,
-    // The id of the newest item that says that the agent stopped. Empty if there is none.
-    pub idle: String,
-    // Why the agent stopped, when the status is "failed".
-    pub error: String,
-    // The permission requests that wait for an answer of the user, in this session and in
-    // the sessions of its subagents.
-    pub permissions: Vec<Permission>,
-    // A subagent of this session works now.
-    pub subagents: bool,
-    // The title and the folder of the session, so that the user sees where a prompt goes.
-    pub title: String,
-    pub folder: String,
-    // The agent of the session. Empty for the default agent of OpenCode.
-    pub agent: String,
-}
-
-#[derive(Debug, PartialEq, Serialize)]
-pub struct Permission {
-    pub id: String,
-    // What the agent wants to do, for example "shell".
-    pub action: String,
-    // The commands or the paths, for example the shell commands.
-    pub resources: Vec<String>,
-    // The number of resources that are not in the list, because the list was too long.
-    pub more: usize,
-    // The subagent that asks. Empty if the agent of the session itself asks.
-    pub agent: String,
-    // The patterns that OpenCode stores as permitted when the answer is "always".
-    pub save: Vec<String>,
-    // False if a part of the request was cut for the page. Such a request cannot be
-    // permitted from the panel, because the user does not see all of it.
-    pub complete: bool,
 }
 
 // A permission request that waits, with the session that owns it. The owner is the session
@@ -758,19 +702,6 @@ fn session_title(session: &Value) -> String {
     }
 }
 
-// One row of the list of sessions.
-#[derive(Debug, PartialEq, Serialize)]
-pub struct SessionRow {
-    pub id: String,
-    pub title: String,
-    // The folder in which the session works.
-    pub folder: String,
-    // The time of the last change, in milliseconds.
-    pub updated: u64,
-    // The agent of the session, or one of its subagents, works now.
-    pub active: bool,
-}
-
 // Makes the rows for the page from the sessions of OpenCode. The order stays.
 fn map_sessions(items: &[Value], active: &[String]) -> Vec<SessionRow> {
     items
@@ -1001,14 +932,6 @@ pub async fn conversation(connection: &Connection, session: &str) -> Result<Conv
         String::new()
     };
     Ok(conversation)
-}
-
-// An agent that the user can select for a session.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Agent {
-    pub id: String,
-    pub name: String,
-    pub description: String,
 }
 
 // Keeps the agents that can have a session of their own: not the hidden agents of OpenCode,

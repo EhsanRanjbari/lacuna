@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod harness;
 mod opencode;
 
 use std::{
@@ -82,7 +83,7 @@ struct PanelList(Mutex<Option<(f64, f64)>>);
 // What the column of avatars shows. The floating panel owns these values.
 #[derive(Clone, Serialize, Deserialize)]
 struct AvatarsView {
-    agents: Vec<opencode::Agent>,
+    agents: Vec<harness::Agent>,
     // The id of the agent that has the mark.
     current: String,
     // The agent works, so a click must not change it.
@@ -510,14 +511,14 @@ fn opencode_settings(window: &WebviewWindow, store: &Store) -> Result<opencode::
 // Sends the text to the session of OpenCode, or to a new session if there is none.
 // Returns the id of the session and the id of the prompt.
 #[tauri::command]
-async fn send_to_opencode(
+async fn harness_send(
     window: WebviewWindow,
     store: State<'_, Store>,
     connection: State<'_, opencode::Connection>,
     text: String,
     session: Option<String>,
     agent: Option<String>,
-) -> Result<opencode::Sent, String> {
+) -> Result<harness::Sent, String> {
     let settings = opencode_settings(&window, &store)?;
     let text = text.trim();
     if text.is_empty() {
@@ -537,18 +538,18 @@ async fn send_to_opencode(
 
 // The agents that the user can select for the session, or for a new session.
 #[tauri::command]
-async fn opencode_agents(
+async fn harness_agents(
     window: WebviewWindow,
     store: State<'_, Store>,
     connection: State<'_, opencode::Connection>,
     session: Option<String>,
-) -> Result<Vec<opencode::Agent>, String> {
+) -> Result<Vec<harness::Agent>, String> {
     let settings = opencode_settings(&window, &store)?;
     opencode::agents(&connection, &settings, session.as_deref()).await
 }
 
 #[tauri::command]
-async fn set_opencode_agent(
+async fn harness_set_agent(
     window: WebviewWindow,
     store: State<'_, Store>,
     connection: State<'_, opencode::Connection>,
@@ -561,30 +562,30 @@ async fn set_opencode_agent(
 
 // Reads the conversation of a session of OpenCode.
 #[tauri::command]
-async fn opencode_conversation(
+async fn harness_conversation(
     window: WebviewWindow,
     store: State<'_, Store>,
     connection: State<'_, opencode::Connection>,
     session: String,
-) -> Result<opencode::Conversation, String> {
+) -> Result<harness::Conversation, String> {
     opencode_settings(&window, &store)?;
     opencode::conversation(&connection, &session).await
 }
 
 // The newest sessions of the agent, from all folders.
 #[tauri::command]
-async fn opencode_sessions(
+async fn harness_sessions(
     window: WebviewWindow,
     store: State<'_, Store>,
     connection: State<'_, opencode::Connection>,
-) -> Result<Vec<opencode::SessionRow>, String> {
+) -> Result<Vec<harness::SessionRow>, String> {
     opencode_settings(&window, &store)?;
     opencode::sessions(&connection).await
 }
 
 // Answers a permission request of the agent: "once", "always" or "reject".
 #[tauri::command]
-async fn reply_to_opencode_permission(
+async fn harness_reply(
     window: WebviewWindow,
     store: State<'_, Store>,
     connection: State<'_, opencode::Connection>,
@@ -802,13 +803,13 @@ fn main() {
             export_notes,
             set_panel_view,
             set_opencode_settings,
-            send_to_opencode,
-            opencode_conversation,
-            reply_to_opencode_permission,
-            opencode_sessions,
+            harness_send,
+            harness_conversation,
+            harness_reply,
+            harness_sessions,
             hide_panel,
-            opencode_agents,
-            set_opencode_agent,
+            harness_agents,
+            harness_set_agent,
             set_avatars,
             pick_agent,
             set_agent_avatar
