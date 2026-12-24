@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod acp;
 mod harness;
 mod opencode;
 
@@ -486,54 +487,90 @@ fn set_opencode_settings(
     enabled: bool,
     folder: String,
     model: String,
+    kind: Option<harness::Kind>,
 ) -> Result<(), String> {
-    let settings = store
-        .data
-        .lock()
-        .unwrap()
-        .opencode
-        .changed(enabled, &folder, &model);
+    let settings = {
+        let data = store.data.lock().unwrap();
+        // A page that does not give the harness keeps the one of the file.
+        data.opencode
+            .changed(enabled, &folder, &model, kind.unwrap_or(data.opencode.kind))
+    };
     settings.validate()?;
     // With the feature off, the password of OpenCode must not stay in memory.
     if !settings.enabled {
         app.state::<opencode::Connection>().clear();
     }
-    store.update(&app, |data| data.opencode = settings)
+    // The agent program runs only for the harness that is selected and on.
+    let stop = !settings.enabled || settings.kind != harness::Kind::ClaudeCode;
+    store.update(&app, |data| data.opencode = settings)?;
+    if stop {
+        app.state::<acp::Client>().stop();
+    }
+    Ok(())
 }
 
-// The settings, if this window can use OpenCode now.
+// The settings, if this window can use the agent now.
 fn opencode_settings(window: &WebviewWindow, store: &Store) -> Result<opencode::Settings, String> {
     let settings = store.data.lock().unwrap().opencode.clone();
     opencode::check_caller(window.label(), &settings)?;
     Ok(settings)
 }
 
-// Sends the text to the session of OpenCode, or to a new session if there is none.
+// Runs a call to the agent program on a thread that can wait.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|_| "The call to the agent program failed.".to_string())?
+}
+
+const NOT_IN_HARNESS: &str = "This program of the agent does not have this function.";
+
+// What the harness of the settings can do for the panel.
+#[tauri::command]
+fn harness_features(
+    window: WebviewWindow,
+    store: State<Store>,
+) -> Result<harness::Features, String> {
+    Ok(opencode_settings(&window, &store)?.kind.features())
+}
+
+// Sends the text to the session of the agent, or to a new session if there is none.
 // Returns the id of the session and the id of the prompt.
 #[tauri::command]
 async fn harness_send(
     window: WebviewWindow,
     store: State<'_, Store>,
     connection: State<'_, opencode::Connection>,
+    client: State<'_, acp::Client>,
     text: String,
     session: Option<String>,
     agent: Option<String>,
 ) -> Result<harness::Sent, String> {
     let settings = opencode_settings(&window, &store)?;
-    let text = text.trim();
+    let text = text.trim().to_string();
     if text.is_empty() {
         return Err("There is no text to send.".into());
     }
-    // The agent is for a new session only. A session that exists keeps its agent.
-    let agent = agent.filter(|_| session.is_none());
-    opencode::send(
-        &connection,
-        &settings,
-        text,
-        session.as_deref(),
-        agent.as_deref(),
-    )
-    .await
+    match settings.kind {
+        harness::Kind::OpenCode => {
+            // The agent is for a new session only. A session that exists keeps its agent.
+            let agent = agent.filter(|_| session.is_none());
+            opencode::send(
+                &connection,
+                &settings,
+                &text,
+                session.as_deref(),
+                agent.as_deref(),
+            )
+            .await
+        }
+        harness::Kind::ClaudeCode => {
+            let client = client.inner().clone();
+            blocking(move || client.send(&settings, &text, session.as_deref())).await
+        }
+    }
 }
 
 // The agents that the user can select for the session, or for a new session.
@@ -545,7 +582,12 @@ async fn harness_agents(
     session: Option<String>,
 ) -> Result<Vec<harness::Agent>, String> {
     let settings = opencode_settings(&window, &store)?;
-    opencode::agents(&connection, &settings, session.as_deref()).await
+    match settings.kind {
+        harness::Kind::OpenCode => {
+            opencode::agents(&connection, &settings, session.as_deref()).await
+        }
+        harness::Kind::ClaudeCode => Err(NOT_IN_HARNESS.into()),
+    }
 }
 
 #[tauri::command]
@@ -557,19 +599,28 @@ async fn harness_set_agent(
     agent: String,
 ) -> Result<(), String> {
     let settings = opencode_settings(&window, &store)?;
-    opencode::set_agent(&connection, &settings, &session, &agent).await
+    match settings.kind {
+        harness::Kind::OpenCode => {
+            opencode::set_agent(&connection, &settings, &session, &agent).await
+        }
+        harness::Kind::ClaudeCode => Err(NOT_IN_HARNESS.into()),
+    }
 }
 
-// Reads the conversation of a session of OpenCode.
+// Reads the conversation of a session of the agent.
 #[tauri::command]
 async fn harness_conversation(
     window: WebviewWindow,
     store: State<'_, Store>,
     connection: State<'_, opencode::Connection>,
+    client: State<'_, acp::Client>,
     session: String,
 ) -> Result<harness::Conversation, String> {
-    opencode_settings(&window, &store)?;
-    opencode::conversation(&connection, &session).await
+    match opencode_settings(&window, &store)?.kind {
+        harness::Kind::OpenCode => opencode::conversation(&connection, &session).await,
+        // A read of the memory: it does not wait for the agent program.
+        harness::Kind::ClaudeCode => client.conversation(&session),
+    }
 }
 
 // The newest sessions of the agent, from all folders.
@@ -579,8 +630,31 @@ async fn harness_sessions(
     store: State<'_, Store>,
     connection: State<'_, opencode::Connection>,
 ) -> Result<Vec<harness::SessionRow>, String> {
-    opencode_settings(&window, &store)?;
-    opencode::sessions(&connection).await
+    match opencode_settings(&window, &store)?.kind {
+        harness::Kind::OpenCode => opencode::sessions(&connection).await,
+        harness::Kind::ClaudeCode => Err(NOT_IN_HARNESS.into()),
+    }
+}
+
+// The panel does not show the session any more. OpenCode keeps its sessions, and the user
+// can go back to them. Claude Code has no list of sessions here, so the work of the session
+// stops.
+#[tauri::command]
+async fn harness_close(
+    window: WebviewWindow,
+    store: State<'_, Store>,
+    client: State<'_, acp::Client>,
+    session: String,
+) -> Result<(), String> {
+    if opencode_settings(&window, &store)?.kind == harness::Kind::ClaudeCode {
+        let client = client.inner().clone();
+        blocking(move || {
+            client.close(&session);
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 // Answers a permission request of the agent: "once", "always" or "reject".
@@ -589,12 +663,20 @@ async fn harness_reply(
     window: WebviewWindow,
     store: State<'_, Store>,
     connection: State<'_, opencode::Connection>,
+    client: State<'_, acp::Client>,
     session: String,
     request: String,
     decision: String,
 ) -> Result<(), String> {
-    opencode_settings(&window, &store)?;
-    opencode::reply(&connection, &session, &request, &decision).await
+    match opencode_settings(&window, &store)?.kind {
+        harness::Kind::OpenCode => {
+            opencode::reply(&connection, &session, &request, &decision).await
+        }
+        harness::Kind::ClaudeCode => {
+            let client = client.inner().clone();
+            blocking(move || client.reply(&session, &request, &decision)).await
+        }
+    }
 }
 
 #[tauri::command]
@@ -688,6 +770,7 @@ fn main() {
                 panel_focused: AtomicBool::new(false),
             });
             app.manage(opencode::Connection::default());
+            app.manage(acp::Client::default());
             app.manage(Store {
                 path,
                 data: Mutex::new(data),
@@ -803,9 +886,11 @@ fn main() {
             export_notes,
             set_panel_view,
             set_opencode_settings,
+            harness_features,
             harness_send,
             harness_conversation,
             harness_reply,
+            harness_close,
             harness_sessions,
             hide_panel,
             harness_agents,
@@ -814,8 +899,16 @@ fn main() {
             pick_agent,
             set_agent_avatar
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Lacuna");
+        .build(tauri::generate_context!())
+        .expect("error while running Lacuna")
+        .run(|app, event| {
+            // The agent program must not stay in WSL after Lacuna ends.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(client) = app.try_state::<acp::Client>() {
+                    client.stop();
+                }
+            }
+        });
 }
 
 #[cfg(test)]

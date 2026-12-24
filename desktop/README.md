@@ -17,12 +17,13 @@ A small note program. A system-wide shortcut shows a note panel at the pointer.
 
 ## Agent
 
-The floating panel can send a prompt to a coding agent and show the conversation. The agent is [OpenCode](https://opencode.ai) now, and OpenCode must run in WSL on the same computer. This function is off by default.
+The floating panel can send a prompt to a coding agent and show the conversation. The program of the agent is [OpenCode](https://opencode.ai) or [Claude Code](https://claude.com/product/claude-code), in WSL on the same computer. This function is off by default. The text below is for OpenCode, where it does not say something different; the section "Claude Code" gives the differences.
 
-To switch it on, open the list of notes and click **Turn on** in the row "Agent" at the bottom. A click on the word "Agent" shows and hides the two settings:
+To switch it on, open the list of notes and click **Turn on** in the row "Agent" at the bottom. A click on the word "Agent" shows and hides the settings:
 
+- **Program:** OpenCode or Claude Code. After a change, the panel forgets the session that it shows. A session of Claude Code also stops. A session of OpenCode continues in OpenCode.
 - **Folder:** the folder in WSL in which each new session works, for example `/home/you/project`. It must exist.
-- **Model:** `provider/model`, or empty for the default model of OpenCode. OpenCode does not check this value when the session is made, so a wrong value shows only as an error in the session.
+- **Model:** for OpenCode only. `provider/model`, or empty for the default model of OpenCode. OpenCode does not check this value when the session is made, so a wrong value shows only as an error in the session.
 
 To send a prompt:
 
@@ -51,6 +52,25 @@ What to know:
   Only a click answers. No key does, while the focus is in the text box. The buttons are locked for half a second after a request shows or moves. A request that is too long for the panel (more than 20 lines or 1500 characters) can only be rejected in the panel; permit it in OpenCode. The notice shows only while the conversation is open, and not for a session that was moved to a different folder. If the agent asks a question, the panel shows "Working…" until you answer in OpenCode.
 - Lacuna reads the address and the password of the OpenCode service from WSL and keeps them in its memory while it runs, or until you switch the function off. It does not write the password to a file.
 - OpenCode must be in the default WSL distribution. The interface of OpenCode that Lacuna uses is experimental, so an update of OpenCode can stop this function.
+
+### Claude Code
+
+Lacuna starts Claude Code in WSL at the first prompt and talks to it with the [Agent Client Protocol](https://agentclientprotocol.com). OpenCode does not need to run.
+
+What Claude Code needs in the default WSL distribution:
+
+- Claude Code is installed, and you are logged in (`claude auth login`). Lacuna was not tested without an installed Claude Code.
+- `node` 22 or newer and `npx` are on the path of an interactive shell. Lacuna starts the adapter `@agentclientprotocol/claude-agent-acp` with `npx`, in a fixed version. The first start downloads it and can need a minute; the bar shows "Starting the agent…".
+
+The differences to OpenCode:
+
+- The panel has no list of sessions and no agents for Claude Code, so the history icon and the paw icon do not show. Claude Code uses its default model.
+- Claude Code runs only while Lacuna runs. **Quit**, "Turn off" and a change of the program stop it and its session.
+- **+** stops the work of the session that shows, because you cannot go back to it. With OpenCode, the old session continues.
+- Claude Code asks for a permission as your Claude Code settings say. With the permission mode "auto", tools can run with no request. Lacuna does not change that mode.
+- A permission request shows the answers that Claude Code gives. "Always allow" shows only if the request has that answer, and the line below the buttons says what it permits. A request of more than 20 lines or 1500 characters can only be rejected, because Claude Code has no other place for the answer here.
+- A second prompt must wait until the agent stops.
+- Each new session of Claude Code has a start cost on your Claude account.
 
 ## Build (on Windows)
 
