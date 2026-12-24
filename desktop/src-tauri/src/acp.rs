@@ -19,8 +19,8 @@ use std::{
 
 use serde_json::{json, Value};
 
-use crate::harness::{Conversation, Message, Permission, Sent};
-use crate::opencode::Settings;
+use crate::harness::{Agent, Conversation, Message, Permission, Sent, SessionRow};
+use crate::opencode::{is_agent_id, Settings, AGENT_COUNT, DESCRIPTION_LIMIT};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 // The adapter that makes Claude Code speak ACP. The version is fixed: the messages in the
@@ -29,6 +29,11 @@ const CLAUDE_CODE_COMMAND: &str = "exec npx -y @agentclientprotocol/claude-agent
 // The first start downloads the adapter.
 const START_LIMIT: Duration = Duration::from_secs(90);
 const SESSION_LIMIT: Duration = Duration::from_secs(30);
+// A load sends the full conversation again.
+const LOAD_LIMIT: Duration = Duration::from_secs(60);
+// The agent of a session for which the user selected none.
+pub const DEFAULT_AGENT: &str = "default";
+const SESSION_COUNT: usize = 30;
 
 const START_FAILED: &str =
     "Claude Code did not start. It needs node 22 or newer and npx in the WSL shell.";
@@ -36,6 +41,7 @@ const STOPPED: &str = "The agent program stopped.";
 const STOPPED_SESSION: &str = "The agent program stopped. Push +.";
 const SESSION_GONE: &str = "The session is gone. Push +.";
 const BUSY: &str = "The agent works. Wait for the answer.";
+const NO_SUCH_AGENT: &str = "The agent program does not have this agent.";
 const REQUEST_GONE: &str = "The request is not there any more.";
 const UNREADABLE: &str = "The answer of the agent program cannot be read.";
 
@@ -80,8 +86,8 @@ struct Pending {
     choices: Vec<Choice>,
 }
 
-// The session that the panel shows. There is only one: without a list of sessions, the user
-// cannot go back to a different one.
+// The session that the panel shows. The memory has only this one. A different session comes
+// from the agent program again, with a load.
 #[derive(Debug, Default, PartialEq)]
 struct Session {
     id: String,
@@ -100,6 +106,14 @@ struct Session {
     permissions: Vec<Pending>,
     // The process of this session ended. The session shows, but cannot get a prompt.
     stopped: bool,
+    // The agents that the session can have, and the id of the one that it has.
+    agents: Vec<Agent>,
+    agent: String,
+    // The session was made to read the agents, and no prompt went to it. The panel does not
+    // know its id: the first prompt of a new session uses it.
+    draft: bool,
+    // The agent program sends the old conversation of the session now.
+    loading: bool,
 }
 
 type Answer = Result<Value, String>;
@@ -113,6 +127,9 @@ struct State {
     next_item: u64,
     // The number of the process whose messages are valid. 0: there is no process.
     process: u64,
+    // The sessions of the last list: the id, with the folder and the title. A load takes
+    // only an id and a folder that the agent program gave.
+    listed: HashMap<String, (String, String)>,
 }
 
 impl State {
@@ -134,16 +151,16 @@ fn error_message(error: &Value) -> String {
     }
 }
 
-// Puts a text part of the agent at the end of the conversation.
-fn add_chunk(session: &mut Session, id: &str, text: &str) {
+// Puts a text part at the end of the conversation.
+fn add_chunk(session: &mut Session, role: &'static str, id: &str, text: &str) {
     let same = session
         .messages
         .last()
-        .is_some_and(|last| last.role == "assistant" && last.id == id);
+        .is_some_and(|last| last.role == role && last.id == id);
     if !same {
         session.messages.push(Message {
             id: id.to_string(),
-            role: "assistant",
+            role,
             text: String::new(),
         });
         if session.messages.len() > MESSAGE_COUNT {
@@ -153,6 +170,138 @@ fn add_chunk(session: &mut Session, id: &str, text: &str) {
     let last = session.messages.last_mut().expect("a message was added");
     let room = MESSAGE_LIMIT.saturating_sub(last.text.chars().count());
     last.text.extend(text.chars().take(room));
+}
+
+// The agents of a session, and the id of the one that it has. The agent program gives them
+// as the option "agent" of the session. None: the session has no such option.
+fn read_agents(options: &Value) -> Option<(Vec<Agent>, String)> {
+    let option = options
+        .as_array()?
+        .iter()
+        .find(|option| option["id"] == "agent")?;
+    let agents = option["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let id = item["value"].as_str().filter(|id| is_agent_id(id))?;
+            let name = item["name"].as_str().map(str::trim).unwrap_or_default();
+            Some(Agent {
+                id: id.to_string(),
+                name: cut(if name.is_empty() { id } else { name }, NAME_LIMIT),
+                description: cut(
+                    item["description"].as_str().unwrap_or_default().trim(),
+                    DESCRIPTION_LIMIT,
+                ),
+            })
+        })
+        .take(AGENT_COUNT)
+        .collect();
+    let current = option["currentValue"]
+        .as_str()
+        .filter(|id| is_agent_id(id))
+        .unwrap_or(DEFAULT_AGENT);
+    Some((agents, current.to_string()))
+}
+
+fn apply_options(session: &mut Session, options: &Value) {
+    if let Some((agents, agent)) = read_agents(options) {
+        session.agents = agents;
+        session.agent = agent;
+    }
+}
+
+// The time "2026-12-24T13:02:32.463Z" in milliseconds since 1970. 0 if it cannot be read.
+fn parse_time(text: &str) -> u64 {
+    let number = |range: std::ops::Range<usize>| -> Option<u64> {
+        let part = text.get(range)?;
+        if part.bytes().all(|b| b.is_ascii_digit()) {
+            part.parse().ok()
+        } else {
+            None
+        }
+    };
+    let read = || -> Option<u64> {
+        let bytes = text.as_bytes();
+        if bytes.len() < 20 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' {
+            return None;
+        }
+        if bytes[13] != b':' || bytes[16] != b':' || !text.ends_with('Z') {
+            return None;
+        }
+        let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+        let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+        if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+            return None;
+        }
+        if hour > 23 || minute > 59 || second > 60 {
+            return None;
+        }
+        let millis = match bytes[19] {
+            b'Z' => 0,
+            b'.' => {
+                let digits = &text[20..text.len() - 1];
+                if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                format!("{digits:0<3}")[..3].parse().ok()?
+            }
+            _ => return None,
+        };
+        // The days from 1970 to the date, for the calendar of today.
+        let shifted = if month <= 2 { year - 1 } else { year };
+        let era = shifted / 400;
+        let year_of_era = shifted - era * 400;
+        let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+        let days = era * 146_097 + day_of_era - 719_468;
+        Some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + millis)
+    };
+    read().unwrap_or(0)
+}
+
+// Makes the rows of the list of sessions from the answer of the agent program: the newest
+// ones first. Keeps the folder and the title of each row for a later load.
+fn map_sessions(state: &mut State, sessions: &Value) -> Vec<SessionRow> {
+    let current = state
+        .session
+        .as_ref()
+        .filter(|session| session.working)
+        .map(|session| session.id.clone());
+    let mut rows: Vec<(SessionRow, String)> = sessions
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let id = item["sessionId"]
+                .as_str()
+                .filter(|id| !id.is_empty() && id.len() <= ID_LIMIT)?;
+            let folder = item["cwd"]
+                .as_str()
+                .filter(|folder| folder.starts_with('/'))?;
+            let title = match item["title"].as_str().map(str::trim) {
+                Some(title) if !title.is_empty() => cut(title, TITLE_LIMIT),
+                _ => "Untitled".to_string(),
+            };
+            Some((
+                SessionRow {
+                    id: id.to_string(),
+                    title,
+                    folder: cut(folder, FOLDER_LIMIT),
+                    updated: parse_time(item["updatedAt"].as_str().unwrap_or_default()),
+                    active: current.as_deref() == Some(id),
+                },
+                folder.to_string(),
+            ))
+        })
+        .collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.0.updated));
+    rows.truncate(SESSION_COUNT);
+    state.listed = rows
+        .iter()
+        .map(|(row, folder)| (row.id.clone(), (folder.clone(), row.title.clone())))
+        .collect();
+    rows.into_iter().map(|(row, _)| row).collect()
 }
 
 // Applies one `session/update` notification of the agent.
@@ -172,7 +321,26 @@ fn apply_update(state: &mut State, update: &Value) {
                 },
             };
             if let Some(session) = state.session.as_mut() {
-                add_chunk(session, &id, text);
+                add_chunk(session, "assistant", &id, text);
+            }
+        }
+        // The agent program sends the old prompts of a session that loads. In a turn, the
+        // prompt is in the conversation already.
+        "user_message_chunk" => {
+            let Some(text) = update["content"]["text"].as_str() else {
+                return;
+            };
+            let id = match update["messageId"].as_str() {
+                Some(id) if !id.is_empty() => cut(id, ID_LIMIT),
+                _ => state.item("u"),
+            };
+            if let Some(session) = state.session.as_mut().filter(|session| session.loading) {
+                add_chunk(session, "user", &id, text);
+            }
+        }
+        "config_option_update" => {
+            if let Some(session) = state.session.as_mut() {
+                apply_options(session, &update["configOptions"]);
             }
         }
         "tool_call" | "tool_call_update" => {
@@ -428,7 +596,8 @@ fn process_ended(state: &mut State) {
 }
 
 // Takes the session out of the state. Returns the messages that end its work in the agent
-// program: without a list of sessions, a turn that continues could not be seen or answered.
+// program: the memory has one session, so a turn that continues could not be seen, and its
+// permission requests could not be answered.
 fn drop_session(state: &mut State) -> Vec<Value> {
     let Some(session) = state.session.take() else {
         return Vec::new();
@@ -454,7 +623,7 @@ fn drop_session(state: &mut State) -> Vec<Value> {
 fn snapshot(session: &Session) -> Conversation {
     Conversation {
         messages: session.messages.clone(),
-        status: if session.working {
+        status: if session.working || session.loading {
             "working"
         } else if session.error.is_empty() {
             "done"
@@ -484,7 +653,12 @@ fn snapshot(session: &Session) -> Conversation {
             session.title.clone()
         },
         folder: cut(&session.folder, FOLDER_LIMIT),
-        agent: String::new(),
+        // The page shows the general word for the default agent.
+        agent: if session.agent == DEFAULT_AGENT {
+            String::new()
+        } else {
+            session.agent.clone()
+        },
     }
 }
 
@@ -495,15 +669,21 @@ struct Running {
 }
 
 // The connection to the agent program. Rules for the locks: no lock is held during a wait,
-// a start of a process or a write to the process, except `starting`, which only a send takes.
+// a start of a process or a write to the process, except `making` and `starting`. A call
+// takes `making` first and `starting` second, and `stop` takes none of the two.
 #[derive(Clone, Default)]
 pub struct Client {
     state: Arc<Mutex<State>>,
     running: Arc<Mutex<Option<Running>>>,
     // Makes the starts one after the other, so that two sends do not start two processes.
     starting: Arc<Mutex<()>>,
+    // Makes one after the other the calls that put a session into the state: a new session,
+    // a load, and the first prompt of a new session.
+    making: Arc<Mutex<()>>,
     numbers: Arc<Mutex<u64>>,
 }
+
+type Pipe = Arc<Mutex<ChildStdin>>;
 
 fn write(stdin: &Mutex<ChildStdin>, messages: &[Value]) -> Result<(), String> {
     if messages.is_empty() {
@@ -605,7 +785,7 @@ impl Client {
 
     // The process that runs, or a new one. No text of the user goes to a new process before
     // it answered `initialize`.
-    fn start(&self) -> Result<(Arc<Mutex<ChildStdin>>, u64), String> {
+    fn start(&self) -> Result<(Pipe, u64), String> {
         let _starting = self.starting.lock().unwrap();
         if let Some(running) = self.running.lock().unwrap().as_ref() {
             return Ok((running.stdin.clone(), running.number));
@@ -687,22 +867,230 @@ impl Client {
         }
     }
 
+    // The session for a new conversation, which no prompt went to yet. The caller holds
+    // `making`. A session that was made for the agents list is used again, if it is alive
+    // and in the folder of the settings.
+    fn draft(&self, settings: &Settings) -> Result<(Pipe, u64), String> {
+        let (stdin, number) = self.start()?;
+        let ending = {
+            let mut state = self.state.lock().unwrap();
+            let usable = state.process == number
+                && state.session.as_ref().is_some_and(|session| {
+                    session.draft && !session.stopped && session.folder == settings.folder
+                });
+            if usable {
+                return Ok((stdin, number));
+            }
+            // The session that shows ends: the memory has room for one.
+            drop_session(&mut state)
+        };
+        write(&stdin, &ending)?;
+        let answer = self.call(
+            &stdin,
+            "session/new",
+            json!({ "cwd": settings.folder, "mcpServers": [] }),
+            SESSION_LIMIT,
+        )?;
+        let id = answer["sessionId"]
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() <= ID_LIMIT)
+            .ok_or(UNREADABLE)?
+            .to_string();
+        let mut session = Session {
+            id,
+            folder: settings.folder.clone(),
+            draft: true,
+            agent: DEFAULT_AGENT.to_string(),
+            ..Session::default()
+        };
+        apply_options(&mut session, &answer["configOptions"]);
+        let mut state = self.state.lock().unwrap();
+        // A stop during the call took the process away.
+        if state.process != number {
+            return Err(STOPPED.into());
+        }
+        state.session = Some(session);
+        Ok((stdin, number))
+    }
+
+    // Gives the session this agent, and takes the result from the answer.
+    fn select_agent(
+        &self,
+        stdin: &Pipe,
+        number: u64,
+        session: &str,
+        agent: &str,
+    ) -> Result<(), String> {
+        let answer = self.call(
+            stdin,
+            "session/set_config_option",
+            json!({ "sessionId": session, "configId": "agent", "value": agent }),
+            SESSION_LIMIT,
+        )?;
+        let mut state = self.state.lock().unwrap();
+        if state.process != number {
+            return Err(STOPPED_SESSION.into());
+        }
+        let Some(now) = state.session.as_mut().filter(|now| now.id == session) else {
+            return Err(SESSION_GONE.into());
+        };
+        apply_options(now, &answer["configOptions"]);
+        if now.agent == agent {
+            Ok(())
+        } else {
+            Err(NO_SUCH_AGENT.into())
+        }
+    }
+
+    // The agents that the session can have. With no session, they come from a new session
+    // in the folder of the settings, which the first prompt then uses.
+    pub fn agents(&self, settings: &Settings, session: Option<&str>) -> Result<Vec<Agent>, String> {
+        let _making;
+        if session.is_none() {
+            _making = self.making.lock().unwrap();
+            self.draft(settings)?;
+        }
+        let state = self.state.lock().unwrap();
+        match (state.session.as_ref(), session) {
+            (Some(now), Some(id)) if now.id == id => Ok(now.agents.clone()),
+            (Some(now), None) if now.draft => Ok(now.agents.clone()),
+            _ => Err(SESSION_GONE.into()),
+        }
+    }
+
+    // Changes the agent of a session. Not during a turn: the agent program would use the
+    // new agent in the middle of it.
+    pub fn set_agent(&self, session: &str, agent: &str) -> Result<(), String> {
+        {
+            let state = self.state.lock().unwrap();
+            match state.session.as_ref().filter(|now| now.id == session) {
+                None => return Err(SESSION_GONE.into()),
+                Some(now) if now.stopped => return Err(STOPPED_SESSION.into()),
+                Some(now) if now.working || now.loading => return Err(BUSY.into()),
+                Some(now) if !now.agents.iter().any(|item| item.id == agent) => {
+                    return Err(NO_SUCH_AGENT.into())
+                }
+                Some(_) => {}
+            }
+        }
+        let (stdin, number) = match self.running.lock().unwrap().as_ref() {
+            Some(running) => (running.stdin.clone(), running.number),
+            None => return Err(STOPPED_SESSION.into()),
+        };
+        self.select_agent(&stdin, number, session, agent)
+    }
+
+    // The newest sessions of the agent program, from all folders.
+    pub fn sessions(&self) -> Result<Vec<SessionRow>, String> {
+        let (stdin, number) = self.start()?;
+        let answer = self.call(&stdin, "session/list", json!({}), SESSION_LIMIT)?;
+        let mut state = self.state.lock().unwrap();
+        if state.process != number {
+            return Err(STOPPED.into());
+        }
+        Ok(map_sessions(&mut state, &answer["sessions"]))
+    }
+
+    // Loads a session of the list, so that the panel can show and continue it. The session
+    // that showed before ends.
+    pub fn open(&self, session: &str) -> Result<(), String> {
+        let _making = self.making.lock().unwrap();
+        let (folder, title) = {
+            let state = self.state.lock().unwrap();
+            // A click on the session that shows goes back to it, with no load.
+            if state
+                .session
+                .as_ref()
+                .is_some_and(|now| now.id == session && !now.stopped && !now.draft)
+            {
+                return Ok(());
+            }
+            state.listed.get(session).cloned().ok_or(SESSION_GONE)?
+        };
+        let (stdin, number) = self.start()?;
+        let ending = {
+            let mut state = self.state.lock().unwrap();
+            if state.process != number {
+                return Err(STOPPED.into());
+            }
+            let ending = drop_session(&mut state);
+            // The session is in the state before the load: the old conversation arrives
+            // before the answer to the load.
+            state.session = Some(Session {
+                id: session.to_string(),
+                folder: folder.clone(),
+                title,
+                agent: DEFAULT_AGENT.to_string(),
+                loading: true,
+                ..Session::default()
+            });
+            ending
+        };
+        let answer = write(&stdin, &ending).and_then(|()| {
+            self.call(
+                &stdin,
+                "session/load",
+                json!({ "sessionId": session, "cwd": folder, "mcpServers": [] }),
+                LOAD_LIMIT,
+            )
+        });
+        let mut state = self.state.lock().unwrap();
+        let ours = state.process == number
+            && state
+                .session
+                .as_ref()
+                .is_some_and(|now| now.id == session && now.loading);
+        let answer = match answer {
+            Ok(answer) if ours => answer,
+            other => {
+                // The panel must not keep a session that did not load.
+                if ours {
+                    state.session = None;
+                }
+                return Err(other.err().unwrap_or_else(|| STOPPED.to_string()));
+            }
+        };
+        let now = state.session.as_mut().expect("the session was checked");
+        apply_options(now, &answer["configOptions"]);
+        now.loading = false;
+        // A tool or a request of the old conversation does not run or wait any more.
+        now.tools.clear();
+        let old: Vec<Value> = now
+            .permissions
+            .drain(..)
+            .map(|pending| answer_message(&pending.rpc_id, None))
+            .collect();
+        drop(state);
+        write(&stdin, &old)
+    }
+
     // Sends the text to the session, or to a new session if there is none. Returns when the
-    // agent program has the prompt, and does not wait for the answer.
+    // agent program has the prompt, and does not wait for the answer. The agent is for a new
+    // session only.
     pub fn send(
         &self,
         settings: &Settings,
         text: &str,
         session: Option<&str>,
+        agent: Option<&str>,
     ) -> Result<Sent, String> {
+        // For a new session, the lock stays until the prompt is written, so that a second
+        // call cannot take or replace the session.
+        let _making;
         let (stdin, number) = match session {
             Some(id) => {
                 {
                     let state = self.state.lock().unwrap();
-                    match state.session.as_ref().filter(|session| session.id == id) {
+                    match state
+                        .session
+                        .as_ref()
+                        .filter(|session| session.id == id && !session.draft)
+                    {
                         None => return Err(SESSION_GONE.into()),
                         Some(session) if session.stopped => return Err(STOPPED_SESSION.into()),
-                        Some(session) if session.working => return Err(BUSY.into()),
+                        Some(session) if session.working || session.loading => {
+                            return Err(BUSY.into())
+                        }
                         Some(_) => {}
                     }
                 }
@@ -712,32 +1100,25 @@ impl Client {
                 }
             }
             None => {
-                let (stdin, number) = self.start()?;
-                // The old session ends: the user cannot go back to it.
-                let ending = drop_session(&mut self.state.lock().unwrap());
-                write(&stdin, &ending)?;
-                let answer = self.call(
-                    &stdin,
-                    "session/new",
-                    json!({ "cwd": settings.folder, "mcpServers": [] }),
-                    SESSION_LIMIT,
-                )?;
-                let id = answer["sessionId"]
-                    .as_str()
-                    .filter(|id| !id.is_empty() && id.len() <= ID_LIMIT)
-                    .ok_or(UNREADABLE)?
-                    .to_string();
-                let mut state = self.state.lock().unwrap();
-                // A stop during the call took the process away.
-                if state.process != number {
-                    return Err(STOPPED.into());
+                _making = self.making.lock().unwrap();
+                let (stdin, number) = self.draft(settings)?;
+                // A session with a list of agents gets the agent that the user selected, or
+                // the default one: an earlier send that failed can have changed it.
+                let change = {
+                    let state = self.state.lock().unwrap();
+                    let now = state.session.as_ref().ok_or(STOPPED)?;
+                    let wanted = agent.unwrap_or(DEFAULT_AGENT);
+                    if now.agents.is_empty() && agent.is_none() || now.agent == wanted {
+                        None
+                    } else if now.agents.iter().any(|item| item.id == wanted) {
+                        Some((now.id.clone(), wanted.to_string()))
+                    } else {
+                        return Err(NO_SUCH_AGENT.into());
+                    }
+                };
+                if let Some((id, wanted)) = change {
+                    self.select_agent(&stdin, number, &id, &wanted)?;
                 }
-                state.session = Some(Session {
-                    id,
-                    folder: settings.folder.clone(),
-                    ..Session::default()
-                });
-                drop(state);
                 (stdin, number)
             }
         };
@@ -754,7 +1135,7 @@ impl Client {
             let Some(session) = state.session.as_mut().filter(|session| !session.stopped) else {
                 return Err(STOPPED_SESSION.into());
             };
-            if session.working {
+            if session.working || session.loading {
                 return Err(BUSY.into());
             }
             session.messages.push(Message {
@@ -785,6 +1166,12 @@ impl Client {
             }
             return Err(error);
         }
+        // The panel knows the session from now on.
+        if let Some(now) = self.state.lock().unwrap().session.as_mut() {
+            if now.id == session {
+                now.draft = false;
+            }
+        }
         Ok(Sent { session, message })
     }
 
@@ -814,7 +1201,7 @@ impl Client {
         state
             .session
             .as_ref()
-            .filter(|now| now.id == session)
+            .filter(|now| now.id == session && !now.draft)
             .map(snapshot)
             .ok_or_else(|| SESSION_GONE.to_string())
     }
@@ -1086,6 +1473,246 @@ mod tests {
         // An answer that nothing waits for has no effect.
         let line = json!({ "jsonrpc": "2.0", "id": 99, "result": {} });
         assert!(handle_line(&mut state, &line.to_string()).is_empty());
+    }
+
+    // The option of Claude Code, as it was recorded, with shorter texts.
+    fn options(current: &str) -> Value {
+        json!([
+            { "id": "model", "type": "select", "currentValue": "opus", "options": [] },
+            {
+                "id": "agent", "name": "Agent", "type": "select", "currentValue": current,
+                "options": [
+                    { "value": "default", "name": "Default", "description": "Standard Claude Code agent" },
+                    { "value": "sulan", "name": " sulan ", "description": " A plan reviewer. " },
+                    { "value": "plugin:agent", "name": "Not a usable id" },
+                    { "value": "long", "name": "n".repeat(100), "description": "d".repeat(300) },
+                    { "value": "bare" }
+                ]
+            }
+        ])
+    }
+
+    #[test]
+    fn the_agents_come_from_the_option_of_the_session() {
+        let (agents, current) = read_agents(&options("sulan")).unwrap();
+        let ids: Vec<&str> = agents.iter().map(|agent| agent.id.as_str()).collect();
+        assert_eq!(ids, ["default", "sulan", "long", "bare"]);
+        assert_eq!(current, "sulan");
+        assert_eq!(
+            (agents[1].name.as_str(), agents[1].description.as_str()),
+            ("sulan", "A plan reviewer.")
+        );
+        assert_eq!(agents[2].name.len(), NAME_LIMIT);
+        assert_eq!(agents[2].description.len(), DESCRIPTION_LIMIT);
+        assert_eq!(agents[3].name, "bare");
+        // A current value that is not usable is the default agent. No option: no agents.
+        assert_eq!(read_agents(&options("a b")).unwrap().1, DEFAULT_AGENT);
+        assert_eq!(read_agents(&json!([{ "id": "model" }])), None);
+        assert_eq!(read_agents(&json!(null)), None);
+    }
+
+    #[test]
+    fn the_agent_of_the_session_follows_the_agent_program() {
+        let mut state = state();
+        assert_eq!(snapshot(session(&state)).agent, "");
+        handle_line(
+            &mut state,
+            &update(
+                json!({ "sessionUpdate": "config_option_update", "configOptions": options("sulan") }),
+            ),
+        );
+        assert_eq!(snapshot(session(&state)).agent, "sulan");
+        assert_eq!(session(&state).agents.len(), 4);
+        // The default agent shows as the general word.
+        handle_line(
+            &mut state,
+            &update(
+                json!({ "sessionUpdate": "config_option_update", "configOptions": options("default") }),
+            ),
+        );
+        assert_eq!(snapshot(session(&state)).agent, "");
+        // An update with no agent option keeps the list.
+        handle_line(
+            &mut state,
+            &update(json!({ "sessionUpdate": "config_option_update", "configOptions": [] })),
+        );
+        assert_eq!(session(&state).agents.len(), 4);
+    }
+
+    #[test]
+    fn old_prompts_show_only_while_a_session_loads() {
+        let user = |id: &str, text: &str| {
+            update(json!({
+                "sessionUpdate": "user_message_chunk",
+                "content": { "type": "text", "text": text },
+                "messageId": id
+            }))
+        };
+        let mut state = state();
+        // In a turn, the prompt is in the conversation already.
+        handle_line(&mut state, &user("u1", "live"));
+        assert!(session(&state).messages.is_empty());
+
+        state.session.as_mut().unwrap().loading = true;
+        assert_eq!(snapshot(session(&state)).status, "working");
+        for line in [
+            user("u1", "first "),
+            user("u1", "prompt"),
+            chunk("a1", "ONE"),
+            user("u2", "second"),
+        ] {
+            handle_line(&mut state, &line);
+        }
+        let messages: Vec<(&str, &str)> = session(&state)
+            .messages
+            .iter()
+            .map(|m| (m.role, m.text.as_str()))
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                ("user", "first prompt"),
+                ("assistant", "ONE"),
+                ("user", "second")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_time_text_becomes_milliseconds() {
+        assert_eq!(parse_time("1970-01-01T00:00:00Z"), 0);
+        assert_eq!(parse_time("1970-01-01T00:00:01.5Z"), 1500);
+        assert_eq!(parse_time("2026-12-24T13:02:32.463Z"), 1_798_117_352_463);
+        assert_eq!(parse_time("2024-02-29T23:59:59.999999Z"), 1_709_251_199_999);
+        assert_eq!(parse_time("2000-03-01T00:00:00Z"), 951_868_800_000);
+        for text in [
+            "",
+            "yesterday",
+            "2026-12-24",
+            "2026-12-24T13:02:32",
+            "2026-13-24T13:02:32Z",
+            "2026-12-24T25:02:32Z",
+            "2026-12-24T13:02:32.Z",
+            "2026-12-24 13:02:32Z",
+            "1969-12-31T23:59:59Z",
+            "２０２６-12-24T13:02:32Z",
+            "2026-12-24T13:02:32.4x3Z",
+        ] {
+            assert_eq!(parse_time(text), 0, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_sessions_become_rows_with_the_newest_first() {
+        let mut state = state();
+        start_turn(&mut state, 5);
+        let mut list = vec![
+            json!({ "sessionId": "old", "cwd": "/a", "title": " Old ", "updatedAt": "2026-12-15T10:12:21.327Z" }),
+            json!({ "sessionId": ID, "cwd": "/home/you/project", "title": "", "updatedAt": "2026-12-24T13:02:32.463Z" }),
+            json!({ "sessionId": "no-folder", "title": "x", "updatedAt": "2026-12-24T13:02:32.463Z" }),
+            json!({ "sessionId": "relative", "cwd": "work", "updatedAt": "2026-12-24T13:02:32.463Z" }),
+            json!({ "sessionId": "i".repeat(ID_LIMIT + 1), "cwd": "/a" }),
+            json!({ "sessionId": "no-time", "cwd": format!("/{}", "f".repeat(300)), "title": "t".repeat(100) }),
+        ];
+        let rows = map_sessions(&mut state, &json!(list));
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, [ID, "old", "no-time"]);
+        assert_eq!((rows[0].title.as_str(), rows[0].active), ("Untitled", true));
+        assert_eq!(
+            (
+                rows[1].title.as_str(),
+                rows[1].folder.as_str(),
+                rows[1].active
+            ),
+            ("Old", "/a", false)
+        );
+        assert_eq!(
+            (rows[2].updated, rows[2].title.len(), rows[2].folder.len()),
+            (0, TITLE_LIMIT, FOLDER_LIMIT)
+        );
+        // A load gets the full folder, and only of a session of the list.
+        assert_eq!(state.listed["no-time"].0.len(), 301);
+        assert_eq!(state.listed["old"], ("/a".to_string(), "Old".to_string()));
+        assert!(!state.listed.contains_key("relative"));
+
+        for index in 0..SESSION_COUNT + 5 {
+            list.push(json!({
+                "sessionId": format!("s{index}"), "cwd": "/a",
+                "updatedAt": format!("2027-01-01T00:00:{:02}Z", index % 60)
+            }));
+        }
+        let rows = map_sessions(&mut state, &json!(list));
+        assert_eq!(rows.len(), SESSION_COUNT);
+        assert_eq!(state.listed.len(), SESSION_COUNT);
+        assert!(rows
+            .windows(2)
+            .all(|pair| pair[0].updated >= pair[1].updated));
+        assert!(!state.listed.contains_key("old"));
+        assert!(map_sessions(&mut state, &json!(null)).is_empty());
+    }
+
+    #[test]
+    fn a_session_that_the_panel_does_not_know_is_not_shown_or_changed() {
+        let settings = Settings::default();
+        let client = Client::default();
+        *client.state.lock().unwrap() = state();
+        {
+            let mut state = client.state.lock().unwrap();
+            let now = state.session.as_mut().unwrap();
+            now.draft = true;
+            apply_options(now, &options("default"));
+        }
+        // A session with no prompt is not a session of the panel.
+        assert_eq!(client.conversation(ID).unwrap_err(), SESSION_GONE);
+        assert_eq!(
+            client.send(&settings, "x", Some(ID), None),
+            Err(SESSION_GONE.to_string())
+        );
+        assert_eq!(client.agents(&settings, Some(ID)).unwrap().len(), 4);
+
+        client.state.lock().unwrap().session.as_mut().unwrap().draft = false;
+        // The agent must be in the list, and the session must not work or load.
+        assert_eq!(
+            client.set_agent(ID, "nobody"),
+            Err(NO_SUCH_AGENT.to_string())
+        );
+        assert_eq!(
+            client.set_agent("other", "sulan"),
+            Err(SESSION_GONE.to_string())
+        );
+        assert_eq!(
+            client.agents(&settings, Some("other")),
+            Err(SESSION_GONE.to_string())
+        );
+        client
+            .state
+            .lock()
+            .unwrap()
+            .session
+            .as_mut()
+            .unwrap()
+            .loading = true;
+        assert_eq!(client.set_agent(ID, "sulan"), Err(BUSY.to_string()));
+        assert_eq!(
+            client.send(&settings, "x", Some(ID), None),
+            Err(BUSY.to_string())
+        );
+        client
+            .state
+            .lock()
+            .unwrap()
+            .session
+            .as_mut()
+            .unwrap()
+            .loading = false;
+        // With no process, the change cannot go out.
+        assert_eq!(
+            client.set_agent(ID, "sulan"),
+            Err(STOPPED_SESSION.to_string())
+        );
+        // A load needs a session of the list. The session that shows needs no load.
+        assert_eq!(client.open("not-listed"), Err(SESSION_GONE.to_string()));
+        assert_eq!(client.open(ID), Ok(()));
     }
 
     #[test]
@@ -1378,24 +2005,27 @@ mod tests {
         let settings = Settings::default();
         let client = Client::default();
         assert_eq!(
-            client.send(&settings, "x", Some(ID)),
+            client.send(&settings, "x", Some(ID), None),
             Err(SESSION_GONE.to_string())
         );
         assert_eq!(client.conversation(ID).unwrap_err(), SESSION_GONE);
 
         *client.state.lock().unwrap() = state();
         start_turn(&mut client.state.lock().unwrap(), 5);
-        assert_eq!(client.send(&settings, "x", Some(ID)), Err(BUSY.to_string()));
+        assert_eq!(
+            client.send(&settings, "x", Some(ID), None),
+            Err(BUSY.to_string())
+        );
 
         process_ended(&mut client.state.lock().unwrap());
         assert_eq!(
-            client.send(&settings, "x", Some(ID)),
+            client.send(&settings, "x", Some(ID), None),
             Err(STOPPED_SESSION.to_string())
         );
         // The conversation still shows, with the reason.
         assert_eq!(client.conversation(ID).unwrap().error, STOPPED);
         assert_eq!(
-            client.send(&settings, "x", Some("other")),
+            client.send(&settings, "x", Some("other"), None),
             Err(SESSION_GONE.to_string())
         );
     }
@@ -1433,8 +2063,8 @@ mod tests {
         );
     }
 
-    // A real conversation with Claude Code in WSL. Each run costs money on the account of the
-    // user. Run it by hand: set LACUNA_TEST_FOLDER to a folder in WSL, then
+    // A real conversation with Claude Code in WSL. Each run uses the plan limits of the user,
+    // or costs money with API billing. Run it by hand: set LACUNA_TEST_FOLDER to a folder in WSL, then
     // `cargo test -- --ignored live_acp --nocapture`.
     #[test]
     #[ignore]
@@ -1465,16 +2095,37 @@ mod tests {
             }
             panic!("the agent did not stop");
         };
+        // The agents come from a session that the first prompt then uses.
+        let agents = client.agents(&settings, None).unwrap();
+        println!(
+            "agents: {:?}",
+            agents.iter().map(|a| &a.id).collect::<Vec<_>>()
+        );
+        assert!(agents.iter().any(|agent| agent.id == DEFAULT_AGENT));
+        let draft = client
+            .state
+            .lock()
+            .unwrap()
+            .session
+            .as_ref()
+            .unwrap()
+            .id
+            .clone();
+        assert_eq!(client.conversation(&draft).unwrap_err(), SESSION_GONE);
+        // Optional: the agent of the new session.
+        let agent = std::env::var("LACUNA_TEST_AGENT").ok();
         let first = client
             .send(
                 &settings,
                 "This is a test from Lacuna. Reply with the single word ONE.",
                 None,
+                agent.as_deref(),
             )
             .unwrap();
+        assert_eq!(first.session, draft);
         println!("session: {} message: {}", first.session, first.message);
         assert_eq!(
-            client.send(&settings, "x", Some(&first.session)),
+            client.send(&settings, "x", Some(&first.session), None),
             Err(BUSY.to_string())
         );
         let now = wait(&first.session, 120);
@@ -1492,6 +2143,7 @@ mod tests {
                 &settings,
                 "Now reply with the single word TWO.",
                 Some(&first.session),
+                None,
             )
             .unwrap();
         assert_eq!(second.session, first.session);
@@ -1501,6 +2153,66 @@ mod tests {
             .iter()
             .any(|m| m.role == "assistant" && m.text.contains("TWO")));
         assert_eq!(now.idle, "turn-2");
+        // The agent program does not send the prompt again in a turn.
+        assert_eq!(now.messages.iter().filter(|m| m.role == "user").count(), 2);
+        println!("agent of the session: {:?}", now.agent);
+        assert_eq!(now.agent, agent.clone().unwrap_or_default());
+
+        // A change of the agent, and back.
+        assert_eq!(
+            client.set_agent(&first.session, "no-such-agent"),
+            Err(NO_SUCH_AGENT.to_string())
+        );
+        if let Some(other) = agents.iter().find(|a| a.id != DEFAULT_AGENT) {
+            client.set_agent(&first.session, &other.id).unwrap();
+            assert_eq!(client.conversation(&first.session).unwrap().agent, other.id);
+            client.set_agent(&first.session, DEFAULT_AGENT).unwrap();
+            assert_eq!(client.conversation(&first.session).unwrap().agent, "");
+        }
+
+        // The list has the session. A new session, then a load of the old one.
+        let rows = client.sessions().unwrap();
+        println!("sessions: {}", rows.len());
+        let row = rows.iter().find(|row| row.id == first.session).unwrap();
+        assert!(row.updated > 1_700_000_000_000 && row.folder == settings.folder);
+        client.open(&first.session).unwrap();
+        assert_eq!(
+            client.conversation(&first.session).unwrap().messages.len(),
+            4
+        );
+        client.agents(&settings, None).unwrap();
+        assert_eq!(
+            client.conversation(&first.session).unwrap_err(),
+            SESSION_GONE
+        );
+        assert_eq!(
+            client.open("not-in-the-list"),
+            Err(SESSION_GONE.to_string())
+        );
+        client.open(&first.session).unwrap();
+        let loaded = client.conversation(&first.session).unwrap();
+        println!(
+            "loaded: status={} messages={:?}",
+            loaded.status,
+            loaded
+                .messages
+                .iter()
+                .map(|m| (m.role, m.text.len()))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(loaded.status, "done");
+        assert_eq!(
+            loaded.messages.iter().filter(|m| m.role == "user").count(),
+            2
+        );
+        assert!(loaded
+            .messages
+            .iter()
+            .any(|m| m.role == "assistant" && m.text.contains("TWO")));
+        assert!(!client
+            .agents(&settings, Some(&first.session))
+            .unwrap()
+            .is_empty());
 
         client.stop();
         assert_eq!(

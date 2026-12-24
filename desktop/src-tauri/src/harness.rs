@@ -22,14 +22,19 @@ pub struct Features {
     pub sessions: bool,
     // A list of the agents, to select one for a session.
     pub agents: bool,
+    // The id of the agent of a session for which the harness gives no agent.
+    pub default_agent: &'static str,
 }
 
 impl Kind {
     pub fn features(self) -> Features {
-        let all = self == Kind::OpenCode;
         Features {
-            sessions: all,
-            agents: all,
+            sessions: true,
+            agents: true,
+            default_agent: match self {
+                Kind::OpenCode => "build",
+                Kind::ClaudeCode => crate::acp::DEFAULT_AGENT,
+            },
         }
     }
 }

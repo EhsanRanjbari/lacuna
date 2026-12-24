@@ -219,9 +219,9 @@ const SESSION_GONE: &str = "The session is gone. Push +.";
 const NO_SUCH_AGENT: &str = "OpenCode does not have this agent.";
 const ITEM_LIMIT: usize = 200;
 // The limits of the list of agents and of its texts.
-const AGENT_COUNT: usize = 50;
+pub(crate) const AGENT_COUNT: usize = 50;
 const AGENT_ID_LIMIT: usize = 80;
-const DESCRIPTION_LIMIT: usize = 200;
+pub(crate) const DESCRIPTION_LIMIT: usize = 200;
 // A subagent can start a subagent. The search for the root session stops after this many steps.
 const FAMILY_DEPTH: usize = 6;
 // The limits for the text of a permission request.
@@ -374,7 +374,7 @@ fn is_session_id(id: &str) -> bool {
 }
 
 // An agent id goes into the body of a request and into the page.
-fn is_agent_id(id: &str) -> bool {
+pub(crate) fn is_agent_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= AGENT_ID_LIMIT
         && id
@@ -1049,8 +1049,9 @@ mod tests {
         assert_eq!(new.kind, Kind::ClaudeCode);
         assert_eq!(serde_json::to_value(Kind::OpenCode).unwrap(), "opencode");
         assert!(serde_json::from_str::<Settings>(r#"{ "kind": "other" }"#).is_err());
-        assert!(Kind::OpenCode.features().sessions && Kind::OpenCode.features().agents);
-        assert!(!Kind::ClaudeCode.features().sessions && !Kind::ClaudeCode.features().agents);
+        assert_eq!(Kind::OpenCode.features().default_agent, "build");
+        assert_eq!(Kind::ClaudeCode.features().default_agent, "default");
+        assert!(Kind::ClaudeCode.features().sessions && Kind::ClaudeCode.features().agents);
     }
 
     #[test]
