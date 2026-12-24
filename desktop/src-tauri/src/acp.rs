@@ -41,6 +41,7 @@ const STOPPED: &str = "The agent program stopped.";
 const STOPPED_SESSION: &str = "The agent program stopped. Push +.";
 const SESSION_GONE: &str = "The session is gone. Push +.";
 const BUSY: &str = "The agent works. Wait for the answer.";
+const NO_ANSWER: &str = "The agent program did not answer.";
 const NO_SUCH_AGENT: &str = "The agent program does not have this agent.";
 const REQUEST_GONE: &str = "The request is not there any more.";
 const UNREADABLE: &str = "The answer of the agent program cannot be read.";
@@ -776,7 +777,7 @@ impl Client {
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let result = write(stdin, &[message]).and_then(|()| match receiver.recv_timeout(limit) {
             Ok(answer) => answer,
-            Err(mpsc::RecvTimeoutError::Timeout) => Err("The agent program did not answer.".into()),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(NO_ANSWER.into()),
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(STOPPED.into()),
         });
         self.state.lock().unwrap().waiting.remove(&id);
@@ -948,6 +949,18 @@ impl Client {
         let _making;
         if session.is_none() {
             _making = self.making.lock().unwrap();
+            // "No session" was true when the panel made the call. A send or a load can
+            // have put a session into the state in the time that this call waited.
+            if self
+                .state
+                .lock()
+                .unwrap()
+                .session
+                .as_ref()
+                .is_some_and(|now| !now.draft && !now.stopped && (now.working || now.loading))
+            {
+                return Err(BUSY.into());
+            }
             self.draft(settings)?;
         }
         let state = self.state.lock().unwrap();
@@ -1047,7 +1060,14 @@ impl Client {
                 if ours {
                     state.session = None;
                 }
-                return Err(other.err().unwrap_or_else(|| STOPPED.to_string()));
+                drop(state);
+                let error = other.err().unwrap_or_else(|| STOPPED.to_string());
+                // After a time limit, the agent program can still send the old
+                // conversation. A new process is the only clean start for the next load.
+                if error == NO_ANSWER {
+                    self.stop();
+                }
+                return Err(error);
             }
         };
         let now = state.session.as_mut().expect("the session was checked");
@@ -1710,6 +1730,24 @@ mod tests {
             client.set_agent(ID, "sulan"),
             Err(STOPPED_SESSION.to_string())
         );
+        // "No session" is not true any more for a session that works or loads.
+        client
+            .state
+            .lock()
+            .unwrap()
+            .session
+            .as_mut()
+            .unwrap()
+            .working = true;
+        assert_eq!(client.agents(&settings, None), Err(BUSY.to_string()));
+        client
+            .state
+            .lock()
+            .unwrap()
+            .session
+            .as_mut()
+            .unwrap()
+            .working = false;
         // A load needs a session of the list. The session that shows needs no load.
         assert_eq!(client.open("not-listed"), Err(SESSION_GONE.to_string()));
         assert_eq!(client.open(ID), Ok(()));

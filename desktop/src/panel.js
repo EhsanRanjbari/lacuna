@@ -765,13 +765,16 @@ async function readAgents() {
     agentError = String(error);
   } finally {
     if (slow) waitText = "";
+    // Also after a read that is not used any more: the bar must lose the wait text.
+    renderMode();
   }
-  renderMode();
 }
 
 // Gives the column of avatars what it must show. Each render of the bar calls this function.
 function syncAvatars() {
-  if (avatarsOpen && agentsFor !== sessionId) {
+  // Not during a send or a load: the session id changes at its end, and a read with the
+  // old id would be for a session that the panel does not have any more.
+  if (avatarsOpen && !sending && agentsFor !== sessionId) {
     // The list can be for a different folder. The old list shows until the new one is
     // there, and the backend refuses an agent that the session cannot have.
     agentsFor = sessionId;
