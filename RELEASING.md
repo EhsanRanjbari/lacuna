@@ -8,7 +8,7 @@ A release is made by the workflow `.github/workflows/release.yml`. A version tag
 
 ## Before a release
 
-Look for a new version of the Claude Code adapter (`npm view @agentclientprotocol/claude-agent-acp version`). Lacuna starts a fixed version, which is in `CLAUDE_CODE_COMMAND` in `desktop/src-tauri/src/acp.rs`. To change it, change the constant, run the hand-run test `live_acp` (it costs money on the Claude account), and do a test of a permission request in the program.
+Look for a new version of the Claude Code adapter (`npm view @agentclientprotocol/claude-agent-acp version`). Lacuna starts a fixed version, which is in `CLAUDE_CODE_COMMAND` in `desktop/src-tauri/src/acp.rs`. To change it, change the constant, run the hand-run test `live_acp` (it uses the limits of the Claude plan, or costs money with API billing), and do a test of a permission request in the program.
 
 ## Steps
 

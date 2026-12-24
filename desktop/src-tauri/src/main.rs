@@ -525,8 +525,6 @@ async fn blocking<T: Send + 'static>(
         .map_err(|_| "The call to the agent program failed.".to_string())?
 }
 
-const NOT_IN_HARNESS: &str = "This program of the agent does not have this function.";
-
 // What the harness of the settings can do for the panel.
 #[tauri::command]
 fn harness_features(
@@ -568,7 +566,10 @@ async fn harness_send(
         }
         harness::Kind::ClaudeCode => {
             let client = client.inner().clone();
-            blocking(move || client.send(&settings, &text, session.as_deref())).await
+            // The agent is for a new session only. A session that exists keeps its agent.
+            let agent = agent.filter(|_| session.is_none());
+            blocking(move || client.send(&settings, &text, session.as_deref(), agent.as_deref()))
+                .await
         }
     }
 }
@@ -579,6 +580,7 @@ async fn harness_agents(
     window: WebviewWindow,
     store: State<'_, Store>,
     connection: State<'_, opencode::Connection>,
+    client: State<'_, acp::Client>,
     session: Option<String>,
 ) -> Result<Vec<harness::Agent>, String> {
     let settings = opencode_settings(&window, &store)?;
@@ -586,7 +588,10 @@ async fn harness_agents(
         harness::Kind::OpenCode => {
             opencode::agents(&connection, &settings, session.as_deref()).await
         }
-        harness::Kind::ClaudeCode => Err(NOT_IN_HARNESS.into()),
+        harness::Kind::ClaudeCode => {
+            let client = client.inner().clone();
+            blocking(move || client.agents(&settings, session.as_deref())).await
+        }
     }
 }
 
@@ -595,6 +600,7 @@ async fn harness_set_agent(
     window: WebviewWindow,
     store: State<'_, Store>,
     connection: State<'_, opencode::Connection>,
+    client: State<'_, acp::Client>,
     session: String,
     agent: String,
 ) -> Result<(), String> {
@@ -603,7 +609,10 @@ async fn harness_set_agent(
         harness::Kind::OpenCode => {
             opencode::set_agent(&connection, &settings, &session, &agent).await
         }
-        harness::Kind::ClaudeCode => Err(NOT_IN_HARNESS.into()),
+        harness::Kind::ClaudeCode => {
+            let client = client.inner().clone();
+            blocking(move || client.set_agent(&session, &agent)).await
+        }
     }
 }
 
@@ -629,16 +638,35 @@ async fn harness_sessions(
     window: WebviewWindow,
     store: State<'_, Store>,
     connection: State<'_, opencode::Connection>,
+    client: State<'_, acp::Client>,
 ) -> Result<Vec<harness::SessionRow>, String> {
     match opencode_settings(&window, &store)?.kind {
         harness::Kind::OpenCode => opencode::sessions(&connection).await,
-        harness::Kind::ClaudeCode => Err(NOT_IN_HARNESS.into()),
+        harness::Kind::ClaudeCode => {
+            let client = client.inner().clone();
+            blocking(move || client.sessions()).await
+        }
     }
 }
 
-// The panel does not show the session any more. OpenCode keeps its sessions, and the user
-// can go back to them. Claude Code has no list of sessions here, so the work of the session
-// stops.
+// The user selected a session of the list. OpenCode has its sessions ready. Claude Code
+// loads the session, and the session that showed before stops.
+#[tauri::command]
+async fn harness_open(
+    window: WebviewWindow,
+    store: State<'_, Store>,
+    client: State<'_, acp::Client>,
+    session: String,
+) -> Result<(), String> {
+    if opencode_settings(&window, &store)?.kind == harness::Kind::ClaudeCode {
+        let client = client.inner().clone();
+        blocking(move || client.open(&session)).await?;
+    }
+    Ok(())
+}
+
+// The panel does not show the session any more. A session of OpenCode continues in
+// OpenCode. The work of a session of Claude Code stops: the connection has one session.
 #[tauri::command]
 async fn harness_close(
     window: WebviewWindow,
@@ -891,6 +919,7 @@ fn main() {
             harness_conversation,
             harness_reply,
             harness_close,
+            harness_open,
             harness_sessions,
             hide_panel,
             harness_agents,
