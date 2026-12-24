@@ -64,13 +64,15 @@ What Claude Code needs in the default WSL distribution:
 
 The differences to OpenCode:
 
-- The panel has no list of sessions and no agents for Claude Code, so the history icon and the paw icon do not show. Claude Code uses its default model.
+- Claude Code uses its default model.
+- The paw icon shows the agents of Claude Code for the folder. Claude Code gives its agents only for a session, so the first click starts Claude Code and makes an empty session, which your first prompt then uses. The bar shows "Starting the agent…" in that time. An agent whose id has other characters than letters, digits and `_ - . /` does not show.
+- The history icon shows the 30 sessions of Claude Code with the newest change, from all folders. The list also has the sessions that you made in the Claude Code terminal program. A click on a session loads its conversation ("Loading the session…"), and the next prompt goes to it. The panel shows the text of its newest 200 messages.
 - Claude Code runs only while Lacuna runs. **Quit**, "Turn off" and a change of the program stop it and its session.
-- **+** stops the work of the session that shows, because you cannot go back to it. With OpenCode, the old session continues.
+- **+**, and a click on a different session in the list, stop the work of the session that shows. The connection to Claude Code has one session at a time, so a turn that continues could not show its permission requests. The session stays in the list, and you can load it again. With OpenCode, the old session continues.
 - Claude Code asks for a permission as your Claude Code settings say. With the permission mode "auto", tools can run with no request. Lacuna does not change that mode.
 - A permission request shows the answers that Claude Code gives. "Always allow" shows only if the request has that answer, and the line below the buttons says what it permits. A request of more than 20 lines or 1500 characters can only be rejected, because Claude Code has no other place for the answer here.
 - A second prompt must wait until the agent stops.
-- Each new session of Claude Code has a start cost on your Claude account.
+- Each new session of Claude Code uses more of the limits of your Claude plan than a next prompt in the same session. With API billing, it costs more money.
 
 ## Build (on Windows)
 

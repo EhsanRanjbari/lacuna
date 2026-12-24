@@ -46,7 +46,7 @@ let agentFolder = "";
 // The program of the agent in the settings: "opencode" or "claude-code".
 let agentKind = "opencode";
 // What that program can do for the panel. A control with no function does not show.
-const ALL_FEATURES = { sessions: true, agents: true };
+const ALL_FEATURES = { sessions: true, agents: true, default_agent: "build" };
 let features = ALL_FEATURES;
 // The rows of the list of sessions: { id, title, folder, updated, active }.
 let sessionRows = [];
@@ -63,6 +63,8 @@ let agentMode = false;
 let sending = false;
 // The send starts the program of the agent first, which needs more time.
 let starting = false;
+// A text for the bar while a call waits for the program of the agent, for example a start.
+let waitText = "";
 let agentError = "";
 // The session of OpenCode that the next prompt goes to. null makes a new session.
 let sessionId = null;
@@ -368,6 +370,12 @@ function renderSessions(force = false) {
 async function readSessions() {
   if (sessionsBusy) return;
   sessionsBusy = true;
+  // The first read can start the program of the agent.
+  const slow = agentKind !== "opencode" && !sessionsLoaded;
+  if (slow) {
+    waitText = "Starting the agent…";
+    renderMode();
+  }
   try {
     const rows = await invoke("harness_sessions");
     // The user closed the list during the read.
@@ -385,6 +393,10 @@ async function readSessions() {
     renderMode();
   } finally {
     sessionsBusy = false;
+    if (slow) {
+      waitText = "";
+      renderMode();
+    }
   }
 }
 
@@ -422,10 +434,34 @@ function closeSessions() {
 }
 
 // Makes a session of the list the session of the panel. The next prompt goes to it.
-function selectSession(row) {
+async function selectSession(row) {
   if (sending) return;
   stopPoll();
   stopSessions();
+  if (agentKind !== "opencode") {
+    // The program loads the session, which needs time. The flag blocks a second click, a
+    // send and the plus in that time.
+    sending = true;
+    waitText = "Loading the session…";
+    agentError = "";
+    renderMode();
+    try {
+      await invoke("harness_open", { session: row.id });
+    } catch (error) {
+      // The session that showed before can be gone in the program also.
+      forgetSession(true);
+      agentError = String(error);
+      keepMode = !document.hasFocus();
+      setView("none");
+      renderChat();
+      return;
+    } finally {
+      sending = false;
+      waitText = "";
+      renderMode();
+      text.focus();
+    }
+  }
   sessionId = row.id;
   // The agent of the session is not known until the first read.
   agentId = "";
@@ -629,9 +665,9 @@ function showChat() {
 }
 
 // Forgets the session. The next prompt makes a new session.
-// Takes the session out of the panel. With `close`, the program of the agent is told: a
-// program with no list of sessions then stops the work of the session, because the user
-// cannot go back to it.
+// Takes the session out of the panel. With `close`, the program of the agent is told. A
+// program that Lacuna starts then stops the work of the session: its connection has one
+// session, so a turn that continues could not be seen or answered.
 function forgetSession(close) {
   stopPoll();
   if (close && sessionId) invoke("harness_close", { session: sessionId }).catch(() => {});
@@ -667,6 +703,7 @@ function renderMode() {
   // The order: an error, then a send in progress, then a permission request.
   const attention = !agentError && !sending && waiting();
   if (agentError) modeLabel.textContent = agentError;
+  else if (waitText) modeLabel.textContent = waitText;
   else if (sending) modeLabel.textContent = starting ? "Starting the agent…" : "Sending…";
   else modeLabel.textContent = attention ? "Permission required" : agentName();
   modeLabel.title = agentError;
@@ -707,6 +744,12 @@ function agentLocked() {
 // Reads the agents for the session that shows.
 async function readAgents() {
   const session = sessionId;
+  // A program that Lacuna starts gives its agents only after the start.
+  const slow = agentKind !== "opencode" && agents === null;
+  if (slow) {
+    waitText = "Starting the agent…";
+    renderMode();
+  }
   try {
     const list = await invoke("harness_agents", { session });
     if (session !== agentsFor) return;
@@ -720,6 +763,8 @@ async function readAgents() {
     agents = null;
     avatarsOpen = false;
     agentError = String(error);
+  } finally {
+    if (slow) waitText = "";
   }
   renderMode();
 }
@@ -734,8 +779,8 @@ function syncAvatars() {
   }
   const view =
     avatarsOpen && agents
-      ? // The default agent of OpenCode is "build".
-        { agents, current: agentId || "build", locked: agentLocked() }
+      ? // A session with no agent has the default agent of the program.
+        { agents, current: agentId || features.default_agent, locked: agentLocked() }
       : null;
   const next = JSON.stringify(view);
   if (next === avatarsSent) return;

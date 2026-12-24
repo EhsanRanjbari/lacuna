@@ -11,7 +11,7 @@ The Chrome extension in `chrome/` is not part of the releases.
 
 - A list of the agents of OpenCode at the edge of the floating panel. A click on an agent selects it for the session that shows, or for the next new session. The bar shows the name of the selected agent.
 - Each agent shows as a pixel-art cat or dog. A right-click on an avatar changes its look.
-- Claude Code as a second program for the agent mode, selected in the row "Agent" of the notes window. Lacuna starts it in WSL and talks to it with the Agent Client Protocol: prompts, answers and permission requests. The list of sessions and the agents are for OpenCode only.
+- Claude Code as a second program for the agent mode, selected in the row "Agent" of the notes window. Lacuna starts it in WSL and talks to it with the Agent Client Protocol: prompts, answers, permission requests, the agents as avatars, and the list of sessions with a load of an old session.
 
 ### Changed
 
