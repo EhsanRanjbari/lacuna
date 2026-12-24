@@ -65,6 +65,8 @@ let sending = false;
 let starting = false;
 // A text for the bar while a call waits for the program of the agent, for example a start.
 let waitText = "";
+// The number of close calls that the program of the agent did not answer yet.
+let closing = 0;
 let agentError = "";
 // The session of OpenCode that the next prompt goes to. null makes a new session.
 let sessionId = null;
@@ -670,7 +672,17 @@ function showChat() {
 // session, so a turn that continues could not be seen or answered.
 function forgetSession(close) {
   stopPoll();
-  if (close && sessionId) invoke("harness_close", { session: sessionId }).catch(() => {});
+  if (close && sessionId) {
+    // The agents are not read before the program has closed the session: the read would
+    // find a session that still works.
+    closing += 1;
+    invoke("harness_close", { session: sessionId })
+      .catch(() => {})
+      .then(() => {
+        closing -= 1;
+        renderMode();
+      });
+  }
   sessionId = null;
   chat = EMPTY_CHAT;
   pendingPrompts = [];
@@ -774,7 +786,7 @@ async function readAgents() {
 function syncAvatars() {
   // Not during a send or a load: the session id changes at its end, and a read with the
   // old id would be for a session that the panel does not have any more.
-  if (avatarsOpen && !sending && agentsFor !== sessionId) {
+  if (avatarsOpen && !sending && closing === 0 && agentsFor !== sessionId) {
     // The list can be for a different folder. The old list shows until the new one is
     // there, and the backend refuses an agent that the session cannot have.
     agentsFor = sessionId;
