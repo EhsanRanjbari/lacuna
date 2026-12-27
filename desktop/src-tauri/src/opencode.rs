@@ -232,6 +232,7 @@ const SAVE_COUNT: usize = 5;
 // The limits for the list of sessions.
 const SESSION_COUNT: usize = 30;
 const TITLE_LIMIT: usize = 80;
+const MODEL_LIMIT: usize = 80;
 const FOLDER_LIMIT: usize = 200;
 // A request with more text or more lines than this cannot be permitted from the panel.
 const TOTAL_LIMIT: usize = 1500;
@@ -460,6 +461,8 @@ struct SessionLink {
     parent: Option<String>,
     agent: String,
     directory: String,
+    // The id of the model of the session, without the provider.
+    model: String,
 }
 
 // The answer to the question "is this session the root session or one of its subagent sessions?".
@@ -567,6 +570,11 @@ fn encode_path(path: &str) -> String {
     encoded
 }
 
+// The id of a model, without the provider, as a short text for the page.
+fn model_text(model: &Value) -> String {
+    cut(model["id"].as_str().unwrap_or_default().trim(), MODEL_LIMIT)
+}
+
 // Makes the small form for the page from the items of OpenCode, which come newest first.
 fn map_conversation(items: &[Value], active: bool) -> Conversation {
     let mut messages = Vec::new();
@@ -627,6 +635,14 @@ fn map_conversation(items: &[Value], active: bool) -> Conversation {
         .unwrap_or_default()
         .to_string();
 
+    // The newest answer has the model that the session used last: an agent can have a model
+    // of its own.
+    let model = items
+        .iter()
+        .find(|item| item["type"] == "assistant")
+        .map(|item| model_text(&item["model"]))
+        .unwrap_or_default();
+
     let newest_idle = items.iter().find(|item| item["type"] == "idle");
     let idle = newest_idle
         .and_then(|item| item["id"].as_str())
@@ -661,6 +677,7 @@ fn map_conversation(items: &[Value], active: bool) -> Conversation {
         title: String::new(),
         folder: String::new(),
         agent: String::new(),
+        model,
     }
 }
 
@@ -694,6 +711,7 @@ async fn read_session(connection: &Connection, id: &str) -> Result<(SessionLink,
             .as_str()
             .unwrap_or_default()
             .to_string(),
+        model: model_text(&data["model"]),
     };
     connection
         .sessions
@@ -899,8 +917,8 @@ pub async fn conversation(connection: &Connection, session: &str) -> Result<Conv
     let active = active["data"].as_object().cloned().unwrap_or_default();
 
     // The session is read each time: its folder and its title can change.
-    let (folder, agent, title) = match read_session(connection, session).await {
-        Ok((link, title)) => (link.directory, link.agent, title),
+    let (folder, agent, model, title) = match read_session(connection, session).await {
+        Ok((link, title)) => (link.directory, link.agent, link.model, title),
         Err(failure) if failure.is_missing_session() => return Err(SESSION_GONE.into()),
         Err(failure) => return Err(failure.text()),
     };
@@ -933,6 +951,11 @@ pub async fn conversation(connection: &Connection, session: &str) -> Result<Conv
     conversation.permissions = permissions;
     conversation.subagents = subagents;
     conversation.title = title;
+    // The model of the newest answer is the one that was used. A session with no answer
+    // has only the model that it will use.
+    if conversation.model.is_empty() {
+        conversation.model = model;
+    }
     conversation.folder = cut(&folder, FOLDER_LIMIT);
     conversation.agent = if is_agent_id(&agent) {
         agent
@@ -1362,6 +1385,41 @@ mod tests {
     }
 
     #[test]
+    fn the_model_is_the_one_of_the_newest_answer() {
+        let answer = |id: &str, model: Value| json!({ "id": id, "type": "assistant", "content": [], "model": model });
+        // The items come newest first.
+        let items = [
+            answer(
+                "a2",
+                json!({ "id": " global.openai.gpt-6.3 ", "providerID": "amazon-bedrock" }),
+            ),
+            user("u2", "second"),
+            answer(
+                "a1",
+                json!({ "id": "claude-fable-5-2", "providerID": "amazon-bedrock" }),
+            ),
+            user("u1", "first"),
+        ];
+        assert_eq!(
+            map_conversation(&items, false).model,
+            "global.openai.gpt-6.3"
+        );
+        assert_eq!(
+            map_conversation(&items[2..], false).model,
+            "claude-fable-5-2"
+        );
+        // No answer yet, an answer with no model, and a long id.
+        assert_eq!(map_conversation(&items[3..], true).model, "");
+        assert_eq!(
+            map_conversation(&[answer("a", json!(null))], false).model,
+            ""
+        );
+        let long = answer("a", json!({ "id": "m".repeat(200) }));
+        assert_eq!(map_conversation(&[long], false).model.len(), MODEL_LIMIT);
+        assert_eq!(model_text(&json!({ "id": "x", "providerID": "p" })), "x");
+    }
+
+    #[test]
     fn a_session_that_runs_is_working_and_shows_its_tool() {
         let items = [
             assistant(
@@ -1455,6 +1513,7 @@ mod tests {
             parent: parent.map(str::to_string),
             agent: agent.into(),
             directory: directory.into(),
+            model: String::new(),
         }
     }
 

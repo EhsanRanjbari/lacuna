@@ -9,7 +9,11 @@
   <body>
     <div class="panel">
       <div class="compose">
-        <textarea id="text" placeholder="Write a note…"></textarea>
+        <div class="box">
+          <textarea id="text" placeholder="Write a note…"></textarea>
+          <!-- Agent mode: the model that the session uses. -->
+          <span id="model" hidden></span>
+        </div>
         <div class="bar">
           <div class="tools">
             <div id="colors" role="radiogroup" aria-label="Note color"></div>

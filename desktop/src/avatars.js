@@ -3,22 +3,11 @@ const { listen } = window.__TAURI__.event;
 
 const agentsEl = document.getElementById("agents");
 
-const LOCKED_TEXT = "The agent works. Wait until it stops.";
-const LOOK_TEXT = "Right-click: change the avatar.";
 // The ids of the avatars that show, to know when the list changed.
 let shown = "";
 // The view that shows, and the look of each agent in it.
 let current = null;
 let looks = {};
-
-function avatarTitle(agent, locked) {
-  const lines = [agent.name];
-  const about = agent.description.split("\n")[0];
-  if (about) lines.push(about);
-  if (locked) lines.push(LOCKED_TEXT);
-  lines.push(LOOK_TEXT);
-  return lines.join("\n");
-}
 
 function makeAvatar(agent, index) {
   const button = document.createElement("button");
@@ -68,7 +57,7 @@ function render(view) {
   }
   [...agentsEl.children].forEach((button, index) => {
     const agent = view.agents[index];
-    button.title = avatarTitle(agent, view.locked);
+    button.title = agent.name;
     button.setAttribute("aria-label", agent.name);
     const { animal, hue } = avatarPicture(looks[agent.id]);
     const picture = button.firstChild;
