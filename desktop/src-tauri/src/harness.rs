@@ -77,6 +77,8 @@ pub struct Conversation {
     pub folder: String,
     // The agent of the session. Empty for the default agent of OpenCode.
     pub agent: String,
+    // The model that the session uses, as a short text for the page. Empty if not known.
+    pub model: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

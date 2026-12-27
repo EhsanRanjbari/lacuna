@@ -15,6 +15,7 @@ const sessionsButton = document.getElementById("sessions-button");
 const agentsButton = document.getElementById("agents-button");
 const sessionsEl = document.getElementById("sessions");
 const sessionHead = document.getElementById("session-head");
+const modelEl = document.getElementById("model");
 
 const MODE_TITLE = "Ask the agent (Ctrl+O)";
 const POLL_MS = 1000;
@@ -76,6 +77,7 @@ const EMPTY_CHAT = {
   title: "",
   folder: "",
   agent: "",
+  model: "",
   messages: [],
   status: "done",
   activity: "",
@@ -301,6 +303,20 @@ function renderHead() {
   // The folder is first: a long title must not push it out of the line.
   sessionHead.textContent = [folder && folderName(folder), title].filter(Boolean).join(" · ");
   sessionHead.title = folder;
+}
+
+// A click in the box, below the text or on the model text, goes to the text.
+text.parentElement.addEventListener("click", (event) => {
+  if (event.target !== text) text.focus();
+});
+
+// Shows the model of the session in the corner of the text box. A new session has no model
+// yet: the agent program gives it with the session.
+function renderModel() {
+  const model = agentMode && sessionId ? chat.model || "" : "";
+  modelEl.hidden = model === "";
+  modelEl.textContent = model;
+  modelEl.title = model;
 }
 
 function stopSessions() {
@@ -732,6 +748,7 @@ function renderMode() {
   agentsButton.setAttribute("aria-expanded", String(avatarsOpen));
   syncAvatars();
   renderHead();
+  renderModel();
 
   // The button shows the word "Save" in the note mode and a send icon in the agent mode.
   save.title = agentMode ? "Send (Enter)" : "Enter";

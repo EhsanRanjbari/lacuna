@@ -110,6 +110,8 @@ struct Session {
     // The agents that the session can have, and the id of the one that it has.
     agents: Vec<Agent>,
     agent: String,
+    // The name of the model of the session. Empty if the agent program did not give it.
+    model: String,
     // The session was made to read the agents, and no prompt went to it. The panel does not
     // know its id: the first prompt of a new session uses it.
     draft: bool,
@@ -205,10 +207,34 @@ fn read_agents(options: &Value) -> Option<(Vec<Agent>, String)> {
     Some((agents, current.to_string()))
 }
 
+// The name of the model of a session, from its option "model". None: no such option.
+fn read_model(options: &Value) -> Option<String> {
+    let option = options
+        .as_array()?
+        .iter()
+        .find(|option| option["id"] == "model")?;
+    let current = option["currentValue"].as_str()?;
+    let name = option["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|item| item["value"] == current)
+        .and_then(|item| item["name"].as_str())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(current);
+    Some(cut(name, TITLE_LIMIT))
+}
+
+// Takes the agents and the model from the options of a session. An option that is not in
+// the list keeps its old values.
 fn apply_options(session: &mut Session, options: &Value) {
     if let Some((agents, agent)) = read_agents(options) {
         session.agents = agents;
         session.agent = agent;
+    }
+    if let Some(model) = read_model(options) {
+        session.model = model;
     }
 }
 
@@ -660,6 +686,7 @@ fn snapshot(session: &Session) -> Conversation {
         } else {
             session.agent.clone()
         },
+        model: session.model.clone(),
     }
 }
 
@@ -1529,6 +1556,41 @@ mod tests {
         assert_eq!(read_agents(&options("a b")).unwrap().1, DEFAULT_AGENT);
         assert_eq!(read_agents(&json!([{ "id": "model" }])), None);
         assert_eq!(read_agents(&json!(null)), None);
+    }
+
+    #[test]
+    fn the_model_of_the_session_is_the_name_of_its_option() {
+        let model = |current: &str| {
+            json!([{
+                "id": "model", "type": "select", "currentValue": current,
+                "options": [
+                    { "value": "opus", "name": " Opus 5.5 " },
+                    { "value": "bare" },
+                    { "value": "long", "name": "n".repeat(200) }
+                ]
+            }])
+        };
+        assert_eq!(read_model(&model("opus")).unwrap(), "Opus 5.5");
+        // A value with no name, and a value that is not in the list, show as they are.
+        assert_eq!(read_model(&model("bare")).unwrap(), "bare");
+        assert_eq!(read_model(&model("other")).unwrap(), "other");
+        assert_eq!(read_model(&model("long")).unwrap().len(), TITLE_LIMIT);
+        assert_eq!(read_model(&json!([{ "id": "agent" }])), None);
+        assert_eq!(read_model(&json!(null)), None);
+
+        let mut state = state();
+        assert_eq!(snapshot(session(&state)).model, "");
+        let options = |list: Value| {
+            update(json!({ "sessionUpdate": "config_option_update", "configOptions": list }))
+        };
+        handle_line(&mut state, &options(model("opus")));
+        assert_eq!(snapshot(session(&state)).model, "Opus 5.5");
+        // The model does not need the agent option, and an update with no model keeps it.
+        assert!(session(&state).agents.is_empty());
+        let agent_only = self::options("sulan")[1].clone();
+        handle_line(&mut state, &options(json!([agent_only])));
+        assert_eq!(snapshot(session(&state)).model, "Opus 5.5");
+        assert_eq!(snapshot(session(&state)).agent, "sulan");
     }
 
     #[test]
