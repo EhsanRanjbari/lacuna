@@ -78,19 +78,31 @@ textarea {
   flex: 1;
   display: block;
   width: 100%;
-  min-height: 0;
   padding: 9px;
-  border: 0;
+  border: 1px solid var(--edge);
   border-radius: 9px;
-  background: none;
+  background: var(--surface);
   color: inherit;
   font: inherit;
   resize: none;
   outline: none;
 }
 
+/* The box has the frame of this one. The editor of a note in the list keeps its own. */
+#text {
+  min-height: 0;
+  border: 0;
+  background: none;
+}
+
+#model.empty {
+  visibility: hidden;
+}
+
 #model {
   flex: none;
+  /* The line has its height with no text also, so that the text box does not move. */
+  min-height: 17px;
   align-self: flex-end;
   max-width: 100%;
   padding: 0 8px 4px;

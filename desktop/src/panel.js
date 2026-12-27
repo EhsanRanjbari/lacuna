@@ -314,7 +314,9 @@ text.parentElement.addEventListener("click", (event) => {
 // yet: the agent program gives it with the session.
 function renderModel() {
   const model = agentMode && sessionId ? chat.model || "" : "";
-  modelEl.hidden = model === "";
+  // The line stays in the agent mode, so that the text box does not change its height.
+  modelEl.hidden = !agentMode;
+  modelEl.classList.toggle("empty", model === "");
   modelEl.textContent = model;
   modelEl.title = model;
 }
