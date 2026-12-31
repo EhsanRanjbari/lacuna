@@ -7,6 +7,8 @@ The Chrome extension in `chrome/` is not part of the releases.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
 ### Added
 
 - A list of the agents of OpenCode at the edge of the floating panel. A click on an agent selects it for the session that shows, or for the next new session. The bar shows the name of the selected agent.
@@ -63,6 +65,7 @@ The first release, for Windows.
 - An icon in the notification area with a menu, which includes "Start with Windows".
 - A guard that lets only one copy of the program run.
 
+[0.4.0]: https://github.com/EhsanRanjbari/lacuna/releases/tag/v0.4.0
 [0.3.0]: https://github.com/EhsanRanjbari/lacuna/releases/tag/v0.3.0
 [0.2.0]: https://github.com/EhsanRanjbari/lacuna/releases/tag/v0.2.0
 [0.1.0]: https://github.com/EhsanRanjbari/lacuna/releases/tag/v0.1.0
