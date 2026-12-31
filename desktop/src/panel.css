@@ -440,6 +440,172 @@ textarea::placeholder {
   background: var(--surface);
 }
 
+/* An answer of the agent shows its Markdown. */
+.message.assistant {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  white-space: normal;
+}
+
+.message.assistant :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, table, hr) {
+  margin: 0;
+}
+
+/* The answer that the parser could not read keeps its lines. */
+.message.assistant .plain {
+  white-space: pre-wrap;
+}
+
+/* The panel is narrow, so the headings are only a little larger than the text. */
+.message.assistant :is(h1, h2) {
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.message.assistant :is(h3, h4, h5, h6) {
+  font-size: 13px;
+}
+
+.message.assistant :is(ul, ol) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 20px;
+}
+
+.message.assistant li > :is(ul, ol, p, .code, .table) {
+  margin-top: 2px;
+}
+
+.message.assistant blockquote {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 9px;
+  border-left: 3px solid var(--edge);
+  color: var(--muted);
+}
+
+.message.assistant hr {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--edge);
+}
+
+.message.assistant a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.message.assistant a:hover {
+  opacity: 0.75;
+}
+
+.message.assistant a:focus-visible,
+.message.assistant .copy:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+
+.message.assistant code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+}
+
+.message.assistant :not(pre) > code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+/* A code block and a table have a scroll of their own, so that the conversation does not
+   move to the side. */
+.message.assistant .code {
+  position: relative;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--surface);
+}
+
+.message.assistant pre {
+  padding: 7px 9px;
+  overflow-x: auto;
+  white-space: pre;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, currentColor 35%, transparent) transparent;
+}
+
+/* The first line has room for the button. */
+.message.assistant pre code {
+  display: block;
+  min-height: 1lh;
+  padding-right: 44px;
+}
+
+.message.assistant .copy {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+  padding: 1px 6px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  /* Not transparent: the code can scroll below the button. */
+  background: #4b5263;
+  color: rgba(242, 242, 245, 0.75);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.message.assistant .copy:hover,
+.message.assistant .copy:focus-visible {
+  color: #f2f2f5;
+}
+
+.message.assistant .table {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, currentColor 35%, transparent) transparent;
+}
+
+/* A cell breaks its text only between words. A table that is too wide scrolls. */
+.message.assistant table {
+  border-collapse: collapse;
+  font-size: 12px;
+  overflow-wrap: normal;
+}
+
+/* A task has its box in place of the bullet. */
+.message.assistant li.task {
+  list-style: none;
+  margin-left: -16px;
+}
+
+.message.assistant :is(th, td) {
+  padding: 3px 7px;
+  border: 1px solid var(--edge);
+  text-align: left;
+  vertical-align: top;
+}
+
+.message.assistant th {
+  background: var(--surface);
+}
+
+.message.assistant :is(th, td).center {
+  text-align: center;
+}
+
+.message.assistant :is(th, td).right {
+  text-align: right;
+}
+
 .chat-status {
   font-size: 11px;
   opacity: 0.7;

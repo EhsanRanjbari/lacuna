@@ -103,6 +103,9 @@ let ranSinceSend = false;
 let keepMode = false;
 // The content of the conversation at the last render.
 let chatShown = "";
+// The elements of the messages that show, by the id of the message.
+const messageItems = new Map();
+const COPIED_MS = 1500;
 // The ids of the permission requests that the conversation showed at the last render.
 let noticed = [];
 
@@ -521,6 +524,59 @@ chatEl.addEventListener("mouseup", () => {
   if (window.getSelection().isCollapsed) text.focus();
 });
 
+// Puts a text on the clipboard. The second way is for a webview that refuses the first one.
+async function copyText(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+    return true;
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = value;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    let done = false;
+    try {
+      done = document.execCommand("copy");
+    } catch {
+      // The button shows that the copy failed.
+    }
+    area.remove();
+    text.focus();
+    return done;
+  }
+}
+
+async function copyCode(button) {
+  const done = await copyText(button.parentElement.querySelector("code").textContent);
+  button.textContent = done ? "Copied" : "Failed";
+  setTimeout(() => (button.textContent = "Copy"), COPIED_MS);
+}
+
+// A link of an answer opens in the browser. The panel itself never goes to an address.
+function openLink(link) {
+  invoke("open_link", { url: link.getAttribute("data-href") }).catch((error) => {
+    agentError = String(error);
+    renderMode();
+  });
+}
+
+chatEl.addEventListener("click", (event) => {
+  const copy = event.target.closest(".copy");
+  const link = event.target.closest("a[data-href]");
+  if (copy) copyCode(copy);
+  else if (link && window.getSelection().isCollapsed) openLink(link);
+});
+
+chatEl.addEventListener("keydown", (event) => {
+  const link = event.target.closest("a[data-href]");
+  if (link && event.key === "Enter") {
+    event.preventDefault();
+    openLink(link);
+  }
+});
+
 // An edit or a delete in the list changes the notes. Read them again while the list is open.
 listen("data-changed", async () => {
   if (view !== "list") return;
@@ -529,6 +585,16 @@ listen("data-changed", async () => {
 });
 
 // Shows the conversation: the messages, the prompts that are on their way, and a status line.
+// The element of one message. Only an answer of the agent has Markdown: a prompt shows as
+// the user wrote it.
+function messageElement(message) {
+  const item = document.createElement("div");
+  item.className = `message ${message.role}`;
+  if (message.role === "assistant") item.append(...markdownElements(message.text, document));
+  else item.textContent = message.text;
+  return item;
+}
+
 function renderChat(toBottom = false) {
   // Stay at the bottom only if the user is there, so that older text can be read during an update.
   const atBottom = chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 8;
@@ -559,14 +625,31 @@ function renderChat(toBottom = false) {
     return;
   }
   chatShown = content;
-  chatEl.replaceChildren(
-    ...shown.map((message) => {
-      const item = document.createElement("div");
-      item.className = `message ${message.role}`;
-      item.textContent = message.text;
-      return item;
-    })
-  );
+  // A message with no change stays where it is in the page: its text selection and the
+  // scroll of its code blocks stay, and the answer is not parsed again.
+  const used = new Set();
+  const items = shown.map((message) => {
+    const key = JSON.stringify([message.role, message.text]);
+    const old = messageItems.get(message.id);
+    if (old && old.key === key && !used.has(old.element)) {
+      used.add(old.element);
+      return old.element;
+    }
+    const element = messageElement(message);
+    used.add(element);
+    messageItems.set(message.id, { key, element });
+    return element;
+  });
+  for (const id of [...messageItems.keys()]) {
+    if (!used.has(messageItems.get(id).element)) messageItems.delete(id);
+  }
+  // The status and the permission requests are made again below.
+  for (const child of [...chatEl.children]) {
+    if (!used.has(child)) child.remove();
+  }
+  items.forEach((item, index) => {
+    if (chatEl.children[index] !== item) chatEl.insertBefore(item, chatEl.children[index] || null);
+  });
   if (waiting()) {
     chatEl.append(permissionNotice());
   } else if (working) {

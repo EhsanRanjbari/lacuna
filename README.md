@@ -49,4 +49,6 @@ MIT. See [`LICENSE`](LICENSE).
 
 The desktop program includes the Inter font, which has the SIL Open Font License 1.1. See [`desktop/src/fonts/Inter-LICENSE.txt`](desktop/src/fonts/Inter-LICENSE.txt).
 
+The desktop program includes the Markdown parser marked, which has the MIT license. See [`desktop/src/vendor/marked-LICENSE.txt`](desktop/src/vendor/marked-LICENSE.txt).
+
 The pictures of the agent avatars are by RainyViolets, who released them under CC0 1.0. See [`desktop/src/avatars/LICENSE.txt`](desktop/src/avatars/LICENSE.txt).

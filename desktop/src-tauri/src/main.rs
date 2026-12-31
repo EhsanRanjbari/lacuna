@@ -28,6 +28,7 @@ use tauri::{
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_opener::OpenerExt;
 
 const EDGE_MARGIN: f64 = 8.0;
 // The size of the floating panel in logical pixels. tauri.conf.json has the small size also,
@@ -707,6 +708,36 @@ async fn harness_reply(
     }
 }
 
+const LINK_LIMIT: usize = 2000;
+const LINK_REFUSED: &str = "The link cannot be opened.";
+
+// The address of a link in an answer, in the form that goes to the system. An answer is
+// not safe text, so only a web address with a host is accepted.
+fn link_address(url: &str) -> Result<String, String> {
+    if url.len() > LINK_LIMIT {
+        return Err(LINK_REFUSED.into());
+    }
+    let parsed = tauri::Url::parse(url).map_err(|_| LINK_REFUSED)?;
+    let web = matches!(parsed.scheme(), "http" | "https");
+    let host = parsed.host_str().is_some_and(|host| !host.is_empty());
+    // The parser writes a quote or a space as a code. This is a second barrier for the
+    // command line of the browser.
+    let address = parsed.as_str();
+    if !web || !host || address.contains(['"', ' ']) {
+        return Err(LINK_REFUSED.into());
+    }
+    Ok(address.into())
+}
+
+// Opens a link of an answer in the default browser.
+#[tauri::command]
+fn open_link(app: AppHandle, url: String) -> Result<(), String> {
+    let address = link_address(&url)?;
+    app.opener()
+        .open_url(address, None::<&str>)
+        .map_err(|_| LINK_REFUSED.to_string())
+}
+
 #[tauri::command]
 fn hide_panel(app: AppHandle) {
     hide_panel_windows(&app);
@@ -764,6 +795,8 @@ fn main() {
             show_main(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        // Only open_link uses it: the pages have no permission to open something themselves.
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec![HIDDEN_ARG]),
@@ -926,7 +959,8 @@ fn main() {
             harness_set_agent,
             set_avatars,
             pick_agent,
-            set_agent_avatar
+            set_agent_avatar,
+            open_link
         ])
         .build(tauri::generate_context!())
         .expect("error while running Lacuna")
@@ -943,6 +977,38 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_web_address_with_a_host_opens() {
+        assert_eq!(
+            link_address("https://example.com/a?b=1#c").unwrap(),
+            "https://example.com/a?b=1#c"
+        );
+        assert_eq!(
+            link_address("HTTP://Example.com").unwrap(),
+            "http://example.com/"
+        );
+        // A quote and a space go to the system as codes, not as they are.
+        let address = link_address("https://example.com/a b?q=\"x\" y#\"z\"").unwrap();
+        assert!(!address.contains(['"', ' ']), "{address}");
+        for refused in [
+            "",
+            "example.com",
+            "/relative",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "file:///C:/Windows/System32/calc.exe",
+            "mailto:a@b.c",
+            "ms-settings:display",
+            "https://",
+            "C:\\Windows\\System32\\calc.exe",
+            "\\\\server\\share\\file.exe",
+        ] {
+            assert!(link_address(refused).is_err(), "{refused}");
+        }
+        let long = format!("https://example.com/{}", "a".repeat(LINK_LIMIT));
+        assert!(link_address(&long).is_err());
+    }
 
     // The notes window sends these forms. Each one must be a valid shortcut.
     #[test]
