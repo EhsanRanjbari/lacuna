@@ -23,10 +23,22 @@ function checkbox(token) {
   return token.checked ? "☑ " : "☐ ";
 }
 
+// All text of a list of nodes.
+function nodesText(nodes) {
+  return nodes
+    .map((node) => (typeof node === "string" ? node : nodesText(node.children || [])))
+    .join("");
+}
+
 function link(href, children) {
-  const address = linkAddress(href);
+  const address = linkAddress(decodeEntities(href));
   // A link that cannot open shows as its text.
-  return address ? [{ tag: "a", href: address, children }] : children;
+  if (!address) return children;
+  // A text that is an address must be the address that opens: an answer must not show one
+  // address and open a different one.
+  const shown = nodesText(children).trim();
+  const named = linkAddress(shown) || /^www\./i.test(shown);
+  return [{ tag: "a", href: address, children: named && shown !== address ? [address] : children }];
 }
 
 // The parts of a line: text, bold, code, links.
@@ -116,14 +128,59 @@ function blockNodes(tokens) {
   });
 }
 
-// The answer as a list of plain nodes: a string, or { tag, children } with a tag from the
-// fixed lists. If the parser fails, the answer shows as plain text.
-function markdownTree(text) {
+// The answer as its blocks: { raw, node } for each one, where `raw` is the text of the block
+// and `node` is a plain node { tag, children } with a tag from the fixed lists. `defs` is the
+// number of link definitions: a new one can change each block. A line break in the answer
+// stays a line break. If the parser fails, the answer shows as plain text.
+function markdownParts(text) {
   try {
-    return blockNodes(marked.lexer(String(text), { gfm: true }));
+    const tokens = marked.lexer(String(text), { gfm: true, breaks: true });
+    const parts = [];
+    for (const token of tokens) {
+      const nodes = blockNodes([token]);
+      if (nodes.length === 0) continue;
+      const block = nodes.length === 1 && typeof nodes[0] !== "string";
+      parts.push({ raw: String(token.raw ?? ""), node: block ? nodes[0] : { tag: "p", children: nodes } });
+    }
+    return { defs: tokens.filter((token) => token.type === "def").length, parts };
   } catch {
-    return [{ tag: "p", plain: true, children: [String(text)] }];
+    const plain = String(text);
+    return { defs: 0, parts: [{ raw: plain, node: { tag: "p", plain: true, children: [plain] } }] };
   }
+}
+
+function markdownTree(text) {
+  return markdownParts(text).parts.map((part) => part.node);
+}
+
+// Keeps the elements that did not change. `old` is the list of the last time and `wanted`
+// is the new list, each with { id, key }. An entry with the same id and the same key keeps
+// its element; `make(index)` gives the element of each other entry.
+function keepElements(old, wanted, make) {
+  const before = new Map();
+  for (const entry of old) {
+    if (!before.has(entry.id)) before.set(entry.id, entry);
+  }
+  return wanted.map(({ id, key }, index) => {
+    const entry = before.get(id);
+    // An id is used one time only.
+    before.delete(id);
+    if (entry && entry.key === key) return entry;
+    return { id, key, element: make(index) };
+  });
+}
+
+// Puts the elements into the parent in their order. An element that is at its place is not
+// moved: a move would drop its text selection and the scroll of its boxes.
+function placeElements(parent, elements) {
+  const keep = new Set(elements);
+  for (const child of [...parent.children]) {
+    if (!keep.has(child)) child.remove();
+  }
+  elements.forEach((element, index) => {
+    const at = parent.children[index];
+    if (at !== element) parent.insertBefore(element, at || null);
+  });
 }
 
 function markdownElement(node, document) {
@@ -173,4 +230,20 @@ function markdownElement(node, document) {
 // The elements of an answer, to put into the message.
 function markdownElements(text, document) {
   return markdownTree(text).map((node) => markdownElement(node, document));
+}
+
+// Shows an answer in its message. `state` is { text, defs, blocks } of the last time. While
+// the answer grows, only the blocks that changed are made again.
+function renderAnswer(item, state, text, document) {
+  if (state.text === text) return;
+  const { defs, parts } = markdownParts(text);
+  const old = state.defs === defs ? state.blocks : [];
+  const wanted = parts.map((part, index) => ({ id: index, key: part.raw }));
+  state.blocks = keepElements(old, wanted, (index) => markdownElement(parts[index].node, document));
+  state.text = text;
+  state.defs = defs;
+  placeElements(
+    item,
+    state.blocks.map((block) => block.element)
+  );
 }

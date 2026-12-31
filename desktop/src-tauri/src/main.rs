@@ -795,8 +795,13 @@ fn main() {
             show_main(app);
         }))
         .plugin(tauri_plugin_dialog::init())
-        // Only open_link uses it: the pages have no permission to open something themselves.
-        .plugin(tauri_plugin_opener::init())
+        // Only open_link uses it: the pages have no permission to open something themselves,
+        // and the plugin puts no click handler into them.
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec![HIDDEN_ARG]),

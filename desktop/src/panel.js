@@ -103,8 +103,8 @@ let ranSinceSend = false;
 let keepMode = false;
 // The content of the conversation at the last render.
 let chatShown = "";
-// The elements of the messages that show, by the id of the message.
-const messageItems = new Map();
+// The messages that show: { id, key, element, answer } for each one.
+let messageItems = [];
 const COPIED_MS = 1500;
 // The ids of the permission requests that the conversation showed at the last render.
 let noticed = [];
@@ -573,7 +573,8 @@ chatEl.addEventListener("keydown", (event) => {
   const link = event.target.closest("a[data-href]");
   if (link && event.key === "Enter") {
     event.preventDefault();
-    openLink(link);
+    // A key that the user holds opens the link one time.
+    if (!event.repeat) openLink(link);
   }
 });
 
@@ -585,14 +586,21 @@ listen("data-changed", async () => {
 });
 
 // Shows the conversation: the messages, the prompts that are on their way, and a status line.
-// The element of one message. Only an answer of the agent has Markdown: a prompt shows as
-// the user wrote it.
+// The element of one message, with no text yet.
 function messageElement(message) {
   const item = document.createElement("div");
   item.className = `message ${message.role}`;
-  if (message.role === "assistant") item.append(...markdownElements(message.text, document));
-  else item.textContent = message.text;
   return item;
+}
+
+// Only an answer of the agent has Markdown: a prompt shows as the user wrote it.
+function fillMessage(entry, message) {
+  entry.answer ||= { text: null, defs: 0, blocks: [] };
+  if (message.role === "assistant") {
+    renderAnswer(entry.element, entry.answer, message.text, document);
+  } else if (entry.element.textContent !== message.text) {
+    entry.element.textContent = message.text;
+  }
 }
 
 function renderChat(toBottom = false) {
@@ -625,31 +633,17 @@ function renderChat(toBottom = false) {
     return;
   }
   chatShown = content;
-  // A message with no change stays where it is in the page: its text selection and the
-  // scroll of its code blocks stay, and the answer is not parsed again.
-  const used = new Set();
-  const items = shown.map((message) => {
-    const key = JSON.stringify([message.role, message.text]);
-    const old = messageItems.get(message.id);
-    if (old && old.key === key && !used.has(old.element)) {
-      used.add(old.element);
-      return old.element;
-    }
-    const element = messageElement(message);
-    used.add(element);
-    messageItems.set(message.id, { key, element });
-    return element;
-  });
-  for (const id of [...messageItems.keys()]) {
-    if (!used.has(messageItems.get(id).element)) messageItems.delete(id);
-  }
-  // The status and the permission requests are made again below.
-  for (const child of [...chatEl.children]) {
-    if (!used.has(child)) child.remove();
-  }
-  items.forEach((item, index) => {
-    if (chatEl.children[index] !== item) chatEl.insertBefore(item, chatEl.children[index] || null);
-  });
+  // A message stays where it is in the page, and an answer keeps the blocks that did not
+  // change: a text selection and the scroll of a code block stay.
+  const wanted = shown.map((message) => ({ id: message.id, key: message.role }));
+  messageItems = keepElements(messageItems, wanted, (index) => messageElement(shown[index]));
+  messageItems.forEach((entry, index) => fillMessage(entry, shown[index]));
+  // The status and the permission requests are not in the list, so they go out here. They
+  // are made again below.
+  placeElements(
+    chatEl,
+    messageItems.map((entry) => entry.element)
+  );
   if (waiting()) {
     chatEl.append(permissionNotice());
   } else if (working) {

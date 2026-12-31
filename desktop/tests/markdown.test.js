@@ -9,13 +9,17 @@ const read = (file) => fs.readFileSync(path.join(__dirname, "../src", file), "ut
 const sandbox = {};
 vm.runInNewContext(read("vendor/marked.umd.js"), sandbox);
 vm.runInNewContext(
-  `${read("markdown.js")}; this.api = { markdownTree, markdownElements, linkAddress };`,
+  `${read("markdown.js")}; this.api = { markdownTree, markdownElements, linkAddress, markdownParts, keepElements, placeElements, renderAnswer };`,
   sandbox
 );
 const { markdownTree, markdownElements, linkAddress } = sandbox.api;
+const { markdownParts, keepElements, placeElements, renderAnswer } = sandbox.api;
 
 // The tree as plain data of this context, so that deepEqual can compare it.
 const tree = (text) => JSON.parse(JSON.stringify(markdownTree(text)));
+
+// The parent of each element of the stub document that is in a stub parent.
+const parents = new WeakMap();
 
 // A small document that records what the code makes. It has no "innerHTML" and no "href".
 function stubDocument() {
@@ -27,6 +31,10 @@ function stubDocument() {
       children: [],
       append: (...nodes) => node.children.push(...nodes),
       setAttribute: (name, value) => (node.attributes[name] = value),
+      remove() {
+        const siblings = parents.get(this).children;
+        siblings.splice(siblings.indexOf(this), 1);
+      },
     };
     made.push(node);
     return new Proxy(node, {
@@ -251,4 +259,115 @@ test("an element that is not in the list becomes a span", () => {
   sandbox.extra = { tag: "script", children: ["x"] };
   vm.runInNewContext("this.out = markdownElement(extra, doc)", Object.assign(sandbox, { doc: document }));
   assert.equal(sandbox.out.tag, "span");
+});
+
+test("keeps a line break of the answer", () => {
+  assert.deepEqual(tree("file one\nfile two"), [
+    { tag: "p", children: ["file one", { tag: "br" }, "file two"] },
+  ]);
+});
+
+test("a link text that is an address shows the address that opens", () => {
+  const shown = (text) => tree(text)[0].children[0];
+  assert.deepEqual(shown("[https://good.example/login](https://bad.example/login)"), {
+    tag: "a",
+    href: "https://bad.example/login",
+    children: ["https://bad.example/login"],
+  });
+  assert.deepEqual(shown("[**www.good.example**](https://bad.example)").children, [
+    "https://bad.example",
+  ]);
+  // A text that is the address, or that is not an address, stays.
+  assert.deepEqual(shown("[https://a.example](https://a.example)").children, ["https://a.example"]);
+  assert.deepEqual(shown("[the *site*](https://a.example)").children, [
+    "the ",
+    { tag: "em", children: ["site"] },
+  ]);
+  assert.equal(shown("[x](https://a.example/?a=1&amp;b=2)").href, "https://a.example/?a=1&b=2");
+});
+
+test("gives the blocks of an answer with their text", () => {
+  const { defs, parts } = markdownParts("One\n\n- a\n- b\n\n[x]: https://a.example\n");
+  assert.equal(defs, 1);
+  assert.deepEqual(
+    Array.from(parts, (part) => [part.raw.trim(), part.node.tag]),
+    [
+      ["One", "p"],
+      ["- a\n- b", "ul"],
+    ]
+  );
+});
+
+test("keeps the elements that did not change", () => {
+  let made = 0;
+  const make = () => `element ${++made}`;
+  const first = keepElements([], [{ id: "a", key: 1 }, { id: "b", key: 1 }], make);
+  assert.deepEqual(Array.from(first, (entry) => entry.element), ["element 1", "element 2"]);
+  // The same list: nothing is made. A new key or a new id: only that one is made.
+  assert.deepEqual(keepElements(first, [{ id: "a", key: 1 }, { id: "b", key: 1 }], make), first);
+  const second = keepElements(first, [{ id: "b", key: 1 }, { id: "a", key: 2 }, { id: "c", key: 1 }], make);
+  assert.deepEqual(Array.from(second, (entry) => entry.element), ["element 2", "element 3", "element 4"]);
+  // The same id two times: the second one is a new element.
+  const twice = keepElements(second, [{ id: "b", key: 1 }, { id: "b", key: 1 }], make);
+  assert.deepEqual(Array.from(twice, (entry) => entry.element), ["element 2", "element 5"]);
+  assert.deepEqual(Array.from(keepElements(twice, [], make)), []);
+  assert.equal(made, 5);
+});
+
+// A parent that counts each element that goes in or out.
+function stubParent(children = []) {
+  const parent = { children: [...children], moves: 0 };
+  parent.insertBefore = (element, before) => {
+    parent.moves += 1;
+    parents.set(element, parent);
+    const old = parent.children.indexOf(element);
+    if (old >= 0) parent.children.splice(old, 1);
+    const at = before ? parent.children.indexOf(before) : parent.children.length;
+    parent.children.splice(at, 0, element);
+  };
+  return parent;
+}
+const child = (name, parent) => {
+  const element = { name, remove: () => parent().children.splice(parent().children.indexOf(element), 1) };
+  return element;
+};
+
+test("places the elements and does not move one that is at its place", () => {
+  let parent;
+  const [a, b, c, status] = ["a", "b", "c", "status"].map((name) => child(name, () => parent));
+  parent = stubParent([a, b, status]);
+  placeElements(parent, [a, b, c]);
+  assert.deepEqual(parent.children, [a, b, c]);
+  assert.equal(parent.moves, 1);
+  placeElements(parent, [a, b, c]);
+  assert.equal(parent.moves, 1);
+  placeElements(parent, [b, c]);
+  assert.deepEqual(parent.children, [b, c]);
+  assert.equal(parent.moves, 1);
+  placeElements(parent, []);
+  assert.deepEqual(parent.children, []);
+});
+
+test("an answer that grows keeps the blocks that did not change", () => {
+  const document = stubDocument();
+  const item = stubParent();
+  const state = { text: null, defs: 0, blocks: [] };
+  renderAnswer(item, state, "First\n\n```\nline 1", document);
+  const [first, code] = item.children;
+  assert.deepEqual([first.tag, code.className], ["p", "code"]);
+  renderAnswer(item, state, "First\n\n```\nline 1\nline 2\n```\n\nLast [x]", document);
+  assert.equal(item.children[0], first);
+  assert.notEqual(item.children[1], code);
+  assert.equal(item.children.length, 3);
+  const [, grown, last] = item.children;
+  // The same text: nothing is made.
+  const count = document.made.length;
+  renderAnswer(item, state, state.text, document);
+  assert.equal(document.made.length, count);
+  // A link definition can change each block, so all blocks are made again.
+  renderAnswer(item, state, `${state.text}\n\n[x]: https://a.example`, document);
+  assert.notEqual(item.children[0], first);
+  assert.notEqual(item.children[1], grown);
+  assert.notEqual(item.children[2], last);
+  assert.equal(textOf(item.children[2]), "Last x");
 });
