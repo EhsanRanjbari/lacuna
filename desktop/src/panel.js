@@ -103,6 +103,9 @@ let ranSinceSend = false;
 let keepMode = false;
 // The content of the conversation at the last render.
 let chatShown = "";
+// The messages that show: { id, key, element, answer } for each one.
+let messageItems = [];
+const COPIED_MS = 1500;
 // The ids of the permission requests that the conversation showed at the last render.
 let noticed = [];
 
@@ -521,6 +524,60 @@ chatEl.addEventListener("mouseup", () => {
   if (window.getSelection().isCollapsed) text.focus();
 });
 
+// Puts a text on the clipboard. The second way is for a webview that refuses the first one.
+async function copyText(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+    return true;
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = value;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    let done = false;
+    try {
+      done = document.execCommand("copy");
+    } catch {
+      // The button shows that the copy failed.
+    }
+    area.remove();
+    text.focus();
+    return done;
+  }
+}
+
+async function copyCode(button) {
+  const done = await copyText(button.parentElement.querySelector("code").textContent);
+  button.textContent = done ? "Copied" : "Failed";
+  setTimeout(() => (button.textContent = "Copy"), COPIED_MS);
+}
+
+// A link of an answer opens in the browser. The panel itself never goes to an address.
+function openLink(link) {
+  invoke("open_link", { url: link.getAttribute("data-href") }).catch((error) => {
+    agentError = String(error);
+    renderMode();
+  });
+}
+
+chatEl.addEventListener("click", (event) => {
+  const copy = event.target.closest(".copy");
+  const link = event.target.closest("a[data-href]");
+  if (copy) copyCode(copy);
+  else if (link && window.getSelection().isCollapsed) openLink(link);
+});
+
+chatEl.addEventListener("keydown", (event) => {
+  const link = event.target.closest("a[data-href]");
+  if (link && event.key === "Enter") {
+    event.preventDefault();
+    // A key that the user holds opens the link one time.
+    if (!event.repeat) openLink(link);
+  }
+});
+
 // An edit or a delete in the list changes the notes. Read them again while the list is open.
 listen("data-changed", async () => {
   if (view !== "list") return;
@@ -529,6 +586,23 @@ listen("data-changed", async () => {
 });
 
 // Shows the conversation: the messages, the prompts that are on their way, and a status line.
+// The element of one message, with no text yet.
+function messageElement(message) {
+  const item = document.createElement("div");
+  item.className = `message ${message.role}`;
+  return item;
+}
+
+// Only an answer of the agent has Markdown: a prompt shows as the user wrote it.
+function fillMessage(entry, message) {
+  entry.answer ||= { text: null, defs: 0, blocks: [] };
+  if (message.role === "assistant") {
+    renderAnswer(entry.element, entry.answer, message.text, document);
+  } else if (entry.element.textContent !== message.text) {
+    entry.element.textContent = message.text;
+  }
+}
+
 function renderChat(toBottom = false) {
   // Stay at the bottom only if the user is there, so that older text can be read during an update.
   const atBottom = chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 8;
@@ -559,13 +633,16 @@ function renderChat(toBottom = false) {
     return;
   }
   chatShown = content;
-  chatEl.replaceChildren(
-    ...shown.map((message) => {
-      const item = document.createElement("div");
-      item.className = `message ${message.role}`;
-      item.textContent = message.text;
-      return item;
-    })
+  // A message stays where it is in the page, and an answer keeps the blocks that did not
+  // change: a text selection and the scroll of a code block stay.
+  const wanted = shown.map((message) => ({ id: message.id, key: message.role }));
+  messageItems = keepElements(messageItems, wanted, (index) => messageElement(shown[index]));
+  messageItems.forEach((entry, index) => fillMessage(entry, shown[index]));
+  // The status and the permission requests are not in the list, so they go out here. They
+  // are made again below.
+  placeElements(
+    chatEl,
+    messageItems.map((entry) => entry.element)
   );
   if (waiting()) {
     chatEl.append(permissionNotice());

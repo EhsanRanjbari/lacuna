@@ -115,6 +115,7 @@ jobs:
           cp -r "$release/licenses" portable/
           test -f portable/licenses/LICENSE.txt
           test -f portable/licenses/Inter-LICENSE.txt
+          test -f portable/licenses/marked-LICENSE.txt
           (cd portable && 7z a -tzip "../dist/Lacuna_${VERSION}_x64-portable.zip" lacuna.exe licenses)
           (cd dist && sha256sum "Lacuna_${VERSION}_x64-setup.exe" "Lacuna_${VERSION}_x64-portable.zip" | sed 's/ \*/  /' > SHA256SUMS.txt)
           ls -l dist
